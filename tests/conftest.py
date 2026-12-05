@@ -16,12 +16,21 @@ def reset_utils_state() -> Generator[None, None, None]:
     yield
 
 
+@pytest.fixture(autouse=True)
+def reset_keyring_warning() -> Generator[None, None, None]:
+    from kleys import keyring_
+
+    keyring_.reset_file_backend_warning()
+    yield
+
+
 class _FakePasswordDeleteError(Exception):
     pass
 
 
 @pytest.fixture(autouse=True)
 def mock_keyring(mocker: MockerFixture) -> None:
+    mocker.patch("keyring.get_keyring", return_value=mocker.MagicMock())
     mocker.patch("keyring.set_password")
     mocker.patch("keyring.get_password", return_value=None)
     mocker.patch("keyring.delete_password", return_value=None)
@@ -40,11 +49,17 @@ def mock_signal(mocker: MockerFixture) -> None:
 
 
 @pytest.fixture(autouse=True)
-def mock_subprocess_run(mocker: MockerFixture) -> None:
+def mock_subprocess_run(
+    request: pytest.FixtureRequest, mocker: MockerFixture
+) -> Generator[None, None, None]:
+    if request.node.get_closest_marker("unkernel"):
+        yield
+        return
     m = mocker.patch("subprocess.run")
     proc = mocker.MagicMock()
     proc.returncode = 0
     m.return_value = proc
+    yield
 
 
 @pytest.fixture

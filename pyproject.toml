@@ -15,6 +15,11 @@ dependencies = [
     "cryptography>=50.0",
 ]
 
+[project.optional-dependencies]
+headless = [
+    "keyrings.alt>=5,<6",
+]
+
 [dependency-groups]
 lint = [
     "mypy>=2.4",
@@ -60,6 +65,7 @@ format = "ruff format ."
 lint-check = "ruff check ."
 format-check = "ruff format --check ."
 test = "pytest"
+test-e2e = "pytest -m unkernel --no-cov"
 typecheck = "mypy"
 validate = ["lint", "format", "test", "typecheck"]
 check = ["lint-check", "format-check", "test", "typecheck"]
@@ -68,6 +74,9 @@ check = ["lint-check", "format-check", "test", "typecheck"]
 addopts = "--tb=short --strict-markers --cov --cov-report=term-missing"
 pythonpath = ["src"]
 testpaths = ["tests"]
+markers = [
+    "unkernel: slow end-to-end test in an unkernel guest (opt-in)",
+]
 
 [tool.coverage.run]
 source = ["src/kleys"]

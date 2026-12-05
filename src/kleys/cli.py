@@ -21,6 +21,16 @@ Commands:
   store, add            Store secrets for a key in the keyring
   lookup, list, show    Display all stored secrets for a key
   clear, delete, rm     Delete all stored secrets for a key
+  doctor, diagnose      Diagnose the keyring environment
+
+Keyring:
+  Kleys needs a keyring backend. In containers, CI or VMs without D-Bus,
+  use a file-backed keyring:
+    uvx --with keyrings.alt kleys <subcommand> ...
+    uv tool install --force "kleys[headless]"
+
+  Run 'kleys doctor' to diagnose the current environment.
+  See docs/HEADLESS.md for details and security trade-offs.
 
 Use 'kleys run --help' for run options.
 Use 'kleys lookup --help' for lookup options.
@@ -157,6 +167,21 @@ Options:
   --key KEY, -k KEY       Keyring entry identifier
                           (default: current folder name)
   --force                 Skip confirmation prompt
+  --help, -h              Show this help message
+"""
+
+_DOCTOR_HELP = """\
+Usage: kleys doctor [OPTIONS]
+
+  Diagnose the keyring environment.
+
+  Reports the selected keyring backend, the D-Bus/Secret Service state,
+  whether secretstorage and keyrings.alt are installed, and a concrete
+  recommendation. Exits 0 when a usable backend is available, 1 otherwise.
+
+Aliases: diagnose
+
+Options:
   --help, -h              Show this help message
 """
 
@@ -422,6 +447,50 @@ def _handle_store(args: list[str]) -> None:
         )
 
 
+def _format_doctor(diag: kr.KeyringDiagnosis) -> str:
+    def yes_no(value: bool) -> str:
+        return "yes" if value else "no"
+
+    lines = [
+        f"kleys {__version__}",
+        f"Python:               {sys.version.split()[0]} ({sys.executable})",
+        f"Platform:             {sys.platform}",
+        f"Backend:              {diag.backend_name}",
+        f"Usable:               {yes_no(diag.backend_usable)}",
+        f"File-backed:          {yes_no(diag.file_backed)}",
+    ]
+    if diag.file_path:
+        lines.append(f"File:                 {diag.file_path}")
+    lines += [
+        f"SecretStorage:        {yes_no(diag.secretstorage_installed)}",
+        f"keyrings.alt:         {yes_no(diag.keyrings_alt_installed)}",
+        f"D-Bus/Secret Service: {diag.secret_service}",
+    ]
+    if diag.backend_usable and diag.file_backed:
+        lines.append(
+            "Recommendation: file-backed keyring in use. This works without"
+            " D-Bus;\n  see docs/HEADLESS.md for security trade-offs."
+        )
+    elif diag.backend_usable:
+        lines.append("Recommendation: system keyring is available.")
+    else:
+        lines.append("Recommendation:")
+        lines.append(kr.keyring_install_hint())
+    return "\n".join(lines) + "\n"
+
+
+def _handle_doctor(args: list[str]) -> None:
+    if args:
+        if args[0] in ("--help", "-h"):
+            sys.stdout.write(_DOCTOR_HELP)
+            sys.exit(0)
+        error(f"error: unknown option {args[0]!r}")
+        sys.exit(1)
+    diag = kr.diagnose()
+    sys.stdout.write(_format_doctor(diag))
+    sys.exit(0 if diag.backend_usable else 1)
+
+
 def _handle_clear(args: list[str]) -> None:
     opts = _parse_clear_options(args)
     app_name = resolve_app_name(opts["app_name"])
@@ -486,6 +555,8 @@ def main(argv: list[str] | None = None) -> None:
         _handle_clear(remaining)
     elif subcommand in ("store", "add"):
         _handle_store(remaining)
+    elif subcommand in ("doctor", "diagnose"):
+        _handle_doctor(remaining)
     else:
         _handle_run(args)
 

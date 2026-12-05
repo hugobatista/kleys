@@ -9,7 +9,10 @@ import typer
 
 from kleys import console, crypto
 from kleys import keyring_ as kr
-from kleys.keyring_ import KeyringUnavailableError, keyring_install_hint
+from kleys.keyring_ import (
+    KeyringUnavailableError,
+    keyring_unavailable_message,
+)
 from kleys.password import (
     resolve_decrypt_password,
     resolve_encrypt_password,
@@ -26,10 +29,7 @@ def resolve_app_name(name: str | None) -> str:
 
 
 def _abort_keyring_unavailable() -> NoReturn:
-    console.error(
-        "Error: No keyring backend is available. Kleys requires a"
-        f" system keyring to operate.\n{keyring_install_hint()}"
-    )
+    console.error(f"Error: {keyring_unavailable_message()}")
     sys.exit(1)
 
 

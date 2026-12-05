@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pytest_mock import MockerFixture
@@ -815,6 +816,99 @@ class TestHandleStore:
         mock_remove.assert_not_called()
 
 
+class TestHandleDoctor:
+    def _diag(self, **overrides: Any) -> cli.kr.KeyringDiagnosis:
+        defaults: dict[str, Any] = {
+            "backend_name": "TestKeyring (test.module)",
+            "backend_usable": True,
+            "file_backed": False,
+            "file_path": None,
+            "secret_service": "available",
+            "secretstorage_installed": True,
+            "keyrings_alt_installed": True,
+        }
+        defaults.update(overrides)
+        return cli.kr.KeyringDiagnosis(**defaults)
+
+    def test_help_exits(self, capsys) -> None:
+        with pytest.raises(SystemExit) as exc:
+            cli._handle_doctor(["--help"])
+        assert exc.value.code == 0
+        assert "Usage: kleys doctor" in capsys.readouterr().out
+
+    def test_help_short_exits(self) -> None:
+        with pytest.raises(SystemExit) as exc:
+            cli._handle_doctor(["-h"])
+        assert exc.value.code == 0
+
+    def test_unknown_option_exits(self, mocker: MockerFixture) -> None:
+        mock_error = mocker.patch("kleys.cli.error")
+        with pytest.raises(SystemExit) as exc:
+            cli._handle_doctor(["--nope"])
+        assert exc.value.code == 1
+        assert "unknown option" in mock_error.call_args[0][0]
+
+    def test_system_backend_exits_zero(
+        self, mocker: MockerFixture, capsys
+    ) -> None:
+        mocker.patch("kleys.keyring_.diagnose", return_value=self._diag())
+        with pytest.raises(SystemExit) as exc:
+            cli._handle_doctor([])
+        assert exc.value.code == 0
+        out = capsys.readouterr().out
+        assert "Backend:              TestKeyring" in out
+        assert "File-backed:          no" in out
+        assert "Recommendation: system keyring is available." in out
+
+    def test_file_backend_exits_zero(
+        self, mocker: MockerFixture, capsys
+    ) -> None:
+        mocker.patch(
+            "kleys.keyring_.diagnose",
+            return_value=self._diag(
+                file_backed=True, file_path="/tmp/ring.cfg"
+            ),
+        )
+        with pytest.raises(SystemExit) as exc:
+            cli._handle_doctor([])
+        assert exc.value.code == 0
+        out = capsys.readouterr().out
+        assert "File:                 /tmp/ring.cfg" in out
+        assert "file-backed keyring in use" in out
+
+    def test_unusable_backend_exits_one(
+        self, mocker: MockerFixture, capsys
+    ) -> None:
+        mocker.patch(
+            "kleys.keyring_.diagnose",
+            return_value=self._diag(backend_usable=False),
+        )
+        mocker.patch(
+            "kleys.keyring_.keyring_install_hint",
+            return_value="INSTALL-HINT",
+        )
+        with pytest.raises(SystemExit) as exc:
+            cli._handle_doctor([])
+        assert exc.value.code == 1
+        assert "INSTALL-HINT" in capsys.readouterr().out
+
+    def test_json_output_keeps_stdout_clean_with_file_backend(
+        self, mocker: MockerFixture, capsys
+    ) -> None:
+        class _FileBackend:
+            __module__ = "keyrings.alt.file"
+            file_path = "/tmp/ring.cfg"
+
+        mocker.patch("keyring.get_keyring", return_value=_FileBackend())
+        mocker.patch("keyring.get_password", return_value="TOKEN=abc")
+
+        cli._handle_lookup(["--key", "myapp", "--json"])
+
+        captured = capsys.readouterr()
+        assert json.loads(captured.out) == {"secrets": {"TOKEN": "abc"}}
+        assert "file-backed keyring" in captured.err
+
+
 class TestMainRouting:
     """Tests for main() subcommand routing."""
 
@@ -979,6 +1073,34 @@ class TestMainRouting:
         mock_clear.assert_called_once_with(["--key", "myapp", "--force"])
         mock_run.assert_not_called()
         mock_lookup.assert_not_called()
+
+    def test_doctor_subcommand(self, mocker: MockerFixture) -> None:
+        mock_run = mocker.patch("kleys.cli._handle_run")
+        mock_doctor = mocker.patch("kleys.cli._handle_doctor")
+
+        cli.main(["doctor"])
+
+        mock_doctor.assert_called_once_with([])
+        mock_run.assert_not_called()
+
+    def test_diagnose_alias(self, mocker: MockerFixture) -> None:
+        mock_run = mocker.patch("kleys.cli._handle_run")
+        mock_doctor = mocker.patch("kleys.cli._handle_doctor")
+
+        cli.main(["diagnose", "--help"])
+
+        mock_doctor.assert_called_once_with(["--help"])
+        mock_run.assert_not_called()
+
+    def test_help_mentions_keyring_section(self, capsys) -> None:
+        with pytest.raises(SystemExit) as exc:
+            cli.main(["--help"])
+        assert exc.value.code == 0
+        out = capsys.readouterr().out
+        assert "Keyring:" in out
+        assert "uvx --with keyrings.alt" in out
+        assert "kleys[headless]" in out
+        assert "kleys doctor" in out
 
     def test_backward_compat_treats_as_run(self, mocker: MockerFixture) -> None:
         mock_run = mocker.patch("kleys.cli._handle_run")
