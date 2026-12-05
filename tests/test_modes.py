@@ -313,6 +313,25 @@ class TestExecFile:
         result = modes._exec_file(["nonexistent"], content, str(secrets_path))
         assert result == 127
 
+    def test_os_error(
+        self, mocker: MockerFixture, tmp_path: Path, capsys
+    ) -> None:
+        secrets_path = tmp_path / ".env"
+        mocker.patch("kleys.utils._FILE_PATH", None)
+        mocker.patch("os.chmod")
+        import subprocess
+
+        mocker.patch.object(
+            subprocess,
+            "run",
+            side_effect=PermissionError(13, "Permission denied"),
+        )
+        result = modes._exec_file(
+            ["noexec"], "CONTENT=val\n", str(secrets_path)
+        )
+        assert result == 126
+        assert "Could not execute 'noexec'" in capsys.readouterr().err
+
 
 class TestEnv:
     def test_strips_secret_vars(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -344,6 +363,18 @@ class TestExecSource:
         mocker.patch.object(subprocess, "run", side_effect=FileNotFoundError())
         result = modes._exec_source(["nonexistent"], "CONTENT=val\n")
         assert result == 127
+
+    def test_os_error(self, mocker: MockerFixture, capsys) -> None:
+        import subprocess
+
+        mocker.patch.object(
+            subprocess,
+            "run",
+            side_effect=PermissionError(13, "Permission denied"),
+        )
+        result = modes._exec_source(["noexec"], "CONTENT=val\n")
+        assert result == 126
+        assert "Could not execute 'noexec'" in capsys.readouterr().err
 
 
 class TestExecFD:
@@ -389,6 +420,48 @@ class TestExecFD:
         assert result == 0
         modified_args = subprocess.run.call_args[0][0]
         assert modified_args == ["tool", "/dev/fd/10", "--other", "/dev/fd/10"]
+
+    def test_file_not_found_error(self, mocker: MockerFixture, capsys) -> None:
+        mocker.patch("os.pipe", return_value=(10, 11))
+        mocker.patch("os.write", side_effect=lambda fd, data: len(data))
+        mocker.patch("os.close")
+        import subprocess
+
+        mocker.patch.object(subprocess, "run", side_effect=FileNotFoundError())
+        result = modes._exec_fd(
+            ["nonexistent", "--file", "@SECRETS@"], "SECRET=data\n"
+        )
+        assert result == 127
+        assert "Command not found: 'nonexistent'" in capsys.readouterr().err
+
+    def test_os_error(self, mocker: MockerFixture, capsys) -> None:
+        mocker.patch("os.pipe", return_value=(10, 11))
+        mocker.patch("os.write", side_effect=lambda fd, data: len(data))
+        mocker.patch("os.close")
+        import subprocess
+
+        mocker.patch.object(
+            subprocess,
+            "run",
+            side_effect=PermissionError(13, "Permission denied"),
+        )
+        result = modes._exec_fd(
+            ["noexec", "--file", "@SECRETS@"], "SECRET=data\n"
+        )
+        assert result == 126
+        assert "Could not execute 'noexec'" in capsys.readouterr().err
+
+    def test_writer_ignores_broken_pipe(self, mocker: MockerFixture) -> None:
+        mocker.patch("os.pipe", return_value=(10, 11))
+        mocker.patch("os.write", side_effect=BrokenPipeError())
+        mocker.patch("os.close")
+        import subprocess
+
+        subprocess.run.reset_mock()
+        result = modes._exec_fd(
+            ["tool", "--file", "@SECRETS@"], "SECRET=data\n"
+        )
+        assert result == 0
 
 
 class TestDispatch:
@@ -482,6 +555,31 @@ class TestDispatch:
         assert exc.value.code == 0
         modified_args = subprocess.run.call_args[0][0]
         assert modified_args == ["act", "--secret-file", "/dev/fd/10"]
+
+    def test_fd_mode_command_not_found(
+        self, mocker: MockerFixture, capsys
+    ) -> None:
+        mocker.patch("kleys.modes.kr.lookup", return_value="KEY=val\n")
+        mocker.patch("os.pipe", return_value=(10, 11))
+        mocker.patch("os.write", side_effect=lambda fd, data: len(data))
+        mocker.patch("os.close")
+        mocker.patch("sys.platform", "linux")
+        mocker.patch("kleys.utils.setup_cleanup")
+        import subprocess
+
+        subprocess.run.reset_mock()
+        mocker.patch.object(subprocess, "run", side_effect=FileNotFoundError())
+        with pytest.raises(SystemExit) as exc:
+            modes.dispatch(
+                command=["nonexistent", "--secret-file", "@SECRETS@"],
+                file=".env",
+                app_name="testapp",
+                source_mode=False,
+                password=None,
+                plaintext_mode=False,
+            )
+        assert exc.value.code == 127
+        assert "Command not found: 'nonexistent'" in capsys.readouterr().err
 
     def test_fd_mode_windows_error(self, mocker: MockerFixture) -> None:
         mocker.patch("kleys.modes.kr.lookup", return_value=None)

@@ -16,6 +16,9 @@ from kleys.password import (
 )
 from kleys.utils import create_temp_env, parse_env, setup_cleanup
 
+_EXIT_COMMAND_NOT_FOUND = 127
+_EXIT_COMMAND_NOT_EXECUTABLE = 126
+
 
 def resolve_app_name(name: str | None) -> str:
     resolved = name or Path.cwd().name
@@ -172,6 +175,24 @@ def _env(**extra: str) -> dict[str, str]:
     return env
 
 
+def _command_not_found(command: list[str]) -> int:
+    shell_hint = (
+        'cmd /c "<command>"' if sys.platform == "win32" else "sh -c '<command>'"
+    )
+    console.error(
+        f"Error: Command not found: {command[0]!r}.\n"
+        "  Make sure the command is installed and on PATH,\n"
+        f"  or wrap in {shell_hint} for shell built-ins."
+    )
+    return _EXIT_COMMAND_NOT_FOUND
+
+
+def _command_execution_error(command: list[str], exc: OSError) -> int:
+    reason = exc.strerror or str(exc)
+    console.error(f"Error: Could not execute {command[0]!r}: {reason}.")
+    return _EXIT_COMMAND_NOT_EXECUTABLE
+
+
 def _exec_file(command: list[str], secrets_content: str, file: str) -> int:
     path = create_temp_env(secrets_content, path=file)
     console.cmd(f"\u2192 Running: {' '.join(command)}")
@@ -179,18 +200,9 @@ def _exec_file(command: list[str], secrets_content: str, file: str) -> int:
     try:
         result = subprocess.run(command, env=env)
     except FileNotFoundError:
-        shell_hint = (
-            'cmd /c "<command>"'
-            if sys.platform == "win32"
-            else "sh -c '<command>'"
-        )
-        console.error(
-            f"Error: Command not found: {command[0]!r}.\n"
-            f"  Use --export to export variables into the environment,\n"
-            f"  wrap in {shell_hint} for shell built-ins,\n"
-            "  or specify a valid executable."
-        )
-        return 127
+        return _command_not_found(command)
+    except OSError as exc:
+        return _command_execution_error(command, exc)
     return result.returncode
 
 
@@ -201,17 +213,9 @@ def _exec_source(command: list[str], secrets_content: str) -> int:
     try:
         result = subprocess.run(command, env=env)
     except FileNotFoundError:
-        shell_hint = (
-            'cmd /c "<command>"'
-            if sys.platform == "win32"
-            else "sh -c '<command>'"
-        )
-        console.error(
-            f"Error: Command not found: {command[0]!r}.\n"
-            "  Make sure the command is installed and on PATH,\n"
-            f"  or wrap in {shell_hint} for shell built-ins."
-        )
-        return 127
+        return _command_not_found(command)
+    except OSError as exc:
+        return _command_execution_error(command, exc)
     return result.returncode
 
 
@@ -224,6 +228,9 @@ def _exec_fd(command: list[str], secrets_content: str) -> int:
             while data:
                 n = os.write(w_fd, data)
                 data = data[n:]
+        except BrokenPipeError:
+            # Reader closed early, e.g. the command failed to start.
+            pass
         finally:
             os.close(w_fd)
 
@@ -238,6 +245,10 @@ def _exec_fd(command: list[str], secrets_content: str) -> int:
             env=_env(SECRETS_FILE=fd_path),
             pass_fds=(r_fd,),
         )
+    except FileNotFoundError:
+        return _command_not_found(modified_args)
+    except OSError as exc:
+        return _command_execution_error(modified_args, exc)
     finally:
         os.close(r_fd)
         t.join()
