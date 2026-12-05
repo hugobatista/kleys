@@ -106,7 +106,7 @@ class TestTryLoadFromKeyring:
     ) -> None:
         mocker.patch(
             "kleys.modes.kr.lookup",
-            return_value="kleys-enc:v1:encrypted-blob",
+            return_value="kleys-enc:v2:encrypted-blob",
         )
         mocker.patch("kleys.modes.resolve_decrypt_password", return_value="pw")
         mocker.patch(
@@ -115,6 +115,104 @@ class TestTryLoadFromKeyring:
         )
         result = modes._try_load_from_keyring("myapp", None, False)
         assert result == "decrypted-content"
+
+    def test_v1_entry_is_migrated_to_v2(self, mocker: MockerFixture) -> None:
+        mocker.patch(
+            "kleys.modes.kr.lookup",
+            return_value="kleys-enc:v1:encrypted-blob",
+        )
+        mocker.patch("kleys.modes.resolve_decrypt_password", return_value="pw")
+        mocker.patch(
+            "kleys.modes.crypto.decrypt",
+            return_value="decrypted-content",
+        )
+        encrypt = mocker.patch(
+            "kleys.modes.crypto.encrypt", return_value="v2-blob"
+        )
+        kr_store = mocker.patch("kleys.modes.kr.store")
+        result = modes._try_load_from_keyring("myapp", None, False)
+        assert result == "decrypted-content"
+        encrypt.assert_called_once_with("decrypted-content", "pw")
+        kr_store.assert_called_once_with("myapp", "v2-blob")
+
+    def test_v2_entry_is_not_migrated(self, mocker: MockerFixture) -> None:
+        mocker.patch(
+            "kleys.modes.kr.lookup",
+            return_value="kleys-enc:v2:encrypted-blob",
+        )
+        mocker.patch("kleys.modes.resolve_decrypt_password", return_value="pw")
+        mocker.patch(
+            "kleys.modes.crypto.decrypt",
+            return_value="decrypted-content",
+        )
+        encrypt = mocker.patch("kleys.modes.crypto.encrypt")
+        kr_store = mocker.patch("kleys.modes.kr.store")
+        result = modes._try_load_from_keyring("myapp", None, False)
+        assert result == "decrypted-content"
+        encrypt.assert_not_called()
+        kr_store.assert_not_called()
+
+    def test_migration_write_failure_warns_and_continues(
+        self, mocker: MockerFixture
+    ) -> None:
+        mocker.patch(
+            "kleys.modes.kr.lookup",
+            return_value="kleys-enc:v1:encrypted-blob",
+        )
+        mocker.patch("kleys.modes.resolve_decrypt_password", return_value="pw")
+        mocker.patch(
+            "kleys.modes.crypto.decrypt",
+            return_value="decrypted-content",
+        )
+        mocker.patch("kleys.modes.crypto.encrypt", return_value="v2-blob")
+        mocker.patch(
+            "kleys.modes.kr.store",
+            side_effect=KeyringUnavailableError("down"),
+        )
+        warn = mocker.patch("kleys.modes.console.warn")
+        result = modes._try_load_from_keyring("myapp", None, False)
+        assert result == "decrypted-content"
+        warn.assert_called_once()
+        assert "could not upgrade" in warn.call_args[0][0].lower()
+
+    def test_migration_encrypt_failure_warns_and_continues(
+        self, mocker: MockerFixture
+    ) -> None:
+        mocker.patch(
+            "kleys.modes.kr.lookup",
+            return_value="kleys-enc:v1:encrypted-blob",
+        )
+        mocker.patch("kleys.modes.resolve_decrypt_password", return_value="pw")
+        mocker.patch(
+            "kleys.modes.crypto.decrypt",
+            return_value="decrypted-content",
+        )
+        mocker.patch(
+            "kleys.modes.crypto.encrypt",
+            side_effect=OSError("no entropy"),
+        )
+        warn = mocker.patch("kleys.modes.console.warn")
+        result = modes._try_load_from_keyring("myapp", None, False)
+        assert result == "decrypted-content"
+        warn.assert_called_once()
+
+    def test_unknown_version_exits_before_password_prompt(
+        self, mocker: MockerFixture
+    ) -> None:
+        mocker.patch(
+            "kleys.modes.kr.lookup",
+            return_value="kleys-enc:v3:encrypted-blob",
+        )
+        resolve = mocker.patch("kleys.modes.resolve_decrypt_password")
+        mock_error = mocker.patch("kleys.modes.console.error")
+        with pytest.raises(SystemExit):
+            modes._try_load_from_keyring("myapp", None, False)
+        resolve.assert_not_called()
+        mock_error.assert_called_once()
+        message = mock_error.call_args[0][0].lower()
+        assert "unsupported payload version" in message
+        assert "newer kleys version" in message
+        assert "corrupted" in message
 
     def test_no_password_exits(self, mocker: MockerFixture) -> None:
         mocker.patch(
@@ -751,7 +849,7 @@ class TestDispatch:
         file.write_text("LOCAL=from_dotenv\n")
         mocker.patch(
             "kleys.modes.kr.lookup",
-            return_value="kleys-enc:v1:encrypted-blob",
+            return_value="kleys-enc:v2:encrypted-blob",
         )
         mocker.patch("kleys.modes.resolve_decrypt_password", return_value="pw")
         mocker.patch(
@@ -784,7 +882,7 @@ class TestDispatch:
         file.write_text("LOCAL=from_dotenv\n")
         mocker.patch(
             "kleys.modes.kr.lookup",
-            return_value="kleys-enc:v1:encrypted-blob",
+            return_value="kleys-enc:v2:encrypted-blob",
         )
         mocker.patch("kleys.modes.resolve_decrypt_password", return_value="pw")
         mocker.patch(

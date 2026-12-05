@@ -10,7 +10,7 @@
 
 **Execute commands with secrets fetched encrypted from your keyring, eliminating permanent `.env` files on disk. Works on Linux, macOS, and Windows.**
 
-kleys is a CLI tool that stores secrets **encrypted** (Fernet/AES-128-CBC, enabled by default) in your system's keyring, then loads them at runtime to run your commands — eliminating `.env` files from disk. Perfect for developers who want to keep credentials off the filesystem while maintaining a smooth development workflow.
+kleys is a CLI tool that stores secrets **encrypted** (AES-256-GCM, enabled by default) in your system's keyring, then loads them at runtime to run your commands — eliminating `.env` files from disk. Perfect for developers who want to keep credentials off the filesystem while maintaining a smooth development workflow.
 
 ## Quick Example
 
@@ -31,7 +31,7 @@ kleys -- python app.py
 
 **Under the hood:** kleys retrieves your secrets from the system keyring and passes them to your command — no permanent `.env` files on disk. It has three modes: **file mode** (default) writes a temp `.env` with secure permissions and deletes it after; **file descriptor mode** (`@SECRETS@`) passes secrets via an in-memory FD with zero disk writes; **export mode** (`--export`) exports secrets as real environment variables without writing any file.
 
-> **🔒 Encryption by default:** All secrets are encrypted with Fernet (AES-128-CBC + HMAC-SHA256) before being stored in the keyring. An attacker who enumerates your keyring gets ciphertext, not plaintext. The decryption key is never stored in the keyring. Use `--unencrypted` only when necessary.
+> **🔒 Encryption by default:** All secrets are encrypted with AES-256-GCM (PBKDF2-HMAC-SHA256, 600k iterations) before being stored in the keyring. An attacker who enumerates your keyring gets ciphertext, not plaintext. The decryption key is never stored in the keyring. Use `--unencrypted` only when necessary.
 
 ## Why You Need This
 
@@ -137,7 +137,7 @@ Both forms are accepted: `kleys [OPTIONS] COMMAND [ARGS...]` and
 | `--secrets-file FILE`, `-f FILE` | Path used to expose secrets to the subprocess in file mode (default mode). A temp file is created at this path with the secrets and `SECRETS_FILE` env var points to it. If FILE already exists and no keyring entry is found for the key, kleys offers to import it into the keyring (default: `.env`) |
 | `--key KEY`, `-k KEY` | Keyring entry identifier (default: current folder name) |
 | `--export`, `-e` | Export secrets as environment variables directly to the subprocess (overrides file mode, no temp file created). The secrets content must be in valid `KEY=VALUE` format per line — the user is responsible for correct formatting. |
-| `--password PASSWORD` | Encrypt secrets with a password (Fernet/AES-128-CBC). If omitted, resolves from `KLEYS_PASSWORD` env var or prompts. |
+| `--password PASSWORD` | Encrypt secrets with a password (AES-256-GCM). If omitted, resolves from `KLEYS_PASSWORD` env var or prompts. |
 | `--unencrypted`, `-u` | Disable encryption, store/retrieve secrets as plaintext (default: encryption enabled). |
 
 ### Store Options
@@ -146,7 +146,7 @@ Both forms are accepted: `kleys [OPTIONS] COMMAND [ARGS...]` and
 |--------|-------------|
 | `--key KEY`, `-k KEY` | Keyring entry identifier (default: current folder name) |
 | `--secrets-file FILE`, `-f FILE` | Path to read secrets from (default: `.env`). kleys asks for confirmation before importing a file, and removes it after storing. If no file is found, kleys prompts for pasted input. |
-| `--password PASSWORD` | Encrypt secrets with a password (Fernet/AES-128-CBC). If omitted, resolves from `KLEYS_PASSWORD` env var or prompts. |
+| `--password PASSWORD` | Encrypt secrets with a password (AES-256-GCM). If omitted, resolves from `KLEYS_PASSWORD` env var or prompts. |
 | `--unencrypted`, `-u` | Disable encryption, store secrets as plaintext (default: encryption enabled). |
 
 ### Lookup / Clear Options
@@ -159,7 +159,8 @@ Both forms are accepted: `kleys [OPTIONS] COMMAND [ARGS...]` and
 For machine-readable output, `lookup` accepts `--json`: on success it prints
 `{"secrets": {"KEY": "value", ...}}`; on failure `{"error": {"kind": ...,
 "message": ...}}` with kinds `NO_SECRETS`, `NO_PASSWORD`,
-`DECRYPT_FAILED`, `BACKEND_UNAVAILABLE` (keyring backend error) and
+`DECRYPT_FAILED`, `UNSUPPORTED_VERSION` (entry written by a newer kleys),
+`BACKEND_UNAVAILABLE` (keyring backend error) and
 `INTERNAL_ERROR` (unexpected failure).
 In `--json` mode kleys never prompts for a password — it is read from
 `--password` or `KLEYS_PASSWORD` only. The OS keyring may still show an
@@ -184,7 +185,7 @@ kleys lookup --key myproject --json
 |----------|-------------|
 | `KLEYS_PASSWORD` | Encryption password used automatically for encrypt/decrypt when set, unless overridden by `--password PASSWORD`. |
 
-> **Encrypted by default (Fernet/AES-128-CBC).** Use `--unencrypted` to opt out (not recommended).
+> **Encrypted by default (AES-256-GCM).** Use `--unencrypted` to opt out (not recommended).
 
 ## Modes of Operation
 
@@ -451,7 +452,7 @@ This both exports secrets into the environment AND passes one via file descripto
 
 ### Encrypted Mode (Default, Password-Protected Secrets)
 
-Encryption is **enabled by default**. All secrets are encrypted with Fernet (AES-128-CBC + HMAC-SHA256) before being stored in the keyring:
+Encryption is **enabled by default**. All secrets are encrypted with AES-256-GCM before being stored in the keyring:
 
 ```bash
 # Default: prompts for password (with confirmation) on first use
@@ -469,11 +470,22 @@ kleys --unencrypted -- npm start
 
 **How it works:**
 
-1. Each app has a single keyring entry (`kleys:{key}`, username `secrets`). Encrypted entries are detected by a `kleys-enc:v1:` marker in the stored payload; plaintext entries have no marker.
-2. On lookup, kleys reads the entry and decrypts it when the marker is present.
-3. On first run (no existing entry), you'll be prompted for a password (with confirmation) unless `KLEYS_PASSWORD` or `--password VALUE` is set.
-4. Existing plaintext entries remain readable with a warning: `ℹ Found plaintext entry — not encrypted`. New entries will be encrypted.
-5. Use `--unencrypted` to disable encryption entirely (e.g., for CI/CD scripts that can't provide a password).
+1. Each app has a single keyring entry (`kleys:{key}`, username `secrets`). Encrypted entries use the versioned `kleys-enc:` envelope: v2 (AES-256-GCM) for new writes, v1 (Fernet/AES-128-CBC) for entries created by older versions.
+2. On lookup, kleys reads the entry and decrypts it according to the payload version. Unknown versions fail closed instead of being treated as plaintext.
+3. On `run`, a v1 entry is automatically re-encrypted as v2 after a successful decrypt. If the keyring write fails, kleys warns and continues with the decrypted secrets. `lookup` never writes.
+4. On first run (no existing entry), you'll be prompted for a password (with confirmation) unless `KLEYS_PASSWORD` or `--password VALUE` is set.
+5. Existing plaintext entries remain readable with a warning: `ℹ Found plaintext entry — not encrypted`. New entries will be encrypted.
+6. Use `--unencrypted` to disable encryption entirely (e.g., for CI/CD scripts that can't provide a password).
+
+**Migrating v1 entries:** there is no manual migration command. v1 entries are upgraded transparently on the first `run` that uses them. Entries that are never used remain v1; re-store them with `kleys store` if you want to force the upgrade. Do not downgrade to a kleys version that only understands v1 — old clients may treat a v2 payload as plaintext. v1 read support is legacy and will be removed in a future major release once the migration window ends; release notes will announce the deprecation.
+
+**Payload versions:** the `v1`/`v2` in `kleys-enc:v1:`/`kleys-enc:v2:` are encryption-format versions, not kleys package versions. They identify how the ciphertext is encoded (Fernet vs AES-256-GCM); a kleys release can change without changing the payload version.
+
+**Payload formats:**
+- **v2 (current):** `kleys-enc:v2:<salt_b64>:<nonce_b64>:<ciphertext_b64>` — AES-256-GCM with a 16-byte salt, 12-byte nonce and 128-bit authentication tag.
+- **v1 (legacy):** `kleys-enc:v1:<salt_b64>:<fernet_token>` — Fernet (AES-128-CBC + HMAC-SHA256), read-only.
+
+See [Security Architecture](docs/SECURITY.md#payload-versions) for the full algorithm.
 
 **Password resolution priority** (encrypt and decrypt):
 
@@ -489,7 +501,7 @@ kleys --unencrypted -- npm start
 
 **Security:** Encrypted secrets resist D-Bus `GetSecret` attacks — an attacker who enumerates the keyring gets ciphertext, not plaintext. The decryption key is never stored in the keyring.
 
-**Key derivation:** Uses PBKDF2-HMAC-SHA256 with 600,000 iterations and a random 16-byte salt for each encryption operation.
+**Key derivation:** Uses PBKDF2-HMAC-SHA256 with 600,000 iterations and a random 16-byte salt for each encryption operation. The 32-byte output is used directly as the AES-256 key; every write uses a fresh 96-bit nonce.
 
 **CI/CD note:** If you run `kleys` in automation without a password, you must add `--unencrypted` or set `KLEYS_PASSWORD`:
 ```bash
@@ -516,10 +528,14 @@ On first use (when secrets aren't in keyring):
 > **Before migrating, make sure you have copies of your secrets.** The only way to
 > read v0.1.x entries is with kleys v0.1.x (`kleys show --key <app>`). After
 > upgrading to v0.2.0, those entries are unreadable.
+>
+> **Note:** this section is about kleys package versions. The `v1`/`v2` in
+> `kleys-enc:v1:`/`kleys-enc:v2:` are encryption payload versions and do not
+> track the kleys release.
 
 **v0.2.0 changed the keyring entry format.** Each app now uses a single entry with
 `service` = `kleys:{key}` and `username` = `secrets`. Encrypted payloads carry a
-`kleys-enc:v1:` marker.
+versioned `kleys-enc:` envelope (v1 at the time of v0.2.0; v2 in newer versions).
 
 Entries stored by v0.1.x — `service` = `{key}` or `{key}-encrypted` with
 `username` = `__secrets__` — are **no longer read** by kleys. They remain in your
@@ -529,7 +545,8 @@ To migrate:
 
 1. Re-store each key: run `kleys run` again (or `kleys store`). Since the lookup
    finds nothing, kleys offers to import the local `.env` or prompts for pasted
-   input. The encryption password remains valid — the ciphertext format is unchanged.
+   input. The encryption password remains valid; new writes use the v2
+   AES-256-GCM payload.
 2. (Optional) Remove the orphaned entries. In the Seahorse GUI, or with
    `secret-tool`:
 
@@ -549,7 +566,7 @@ To migrate:
 - **Zero disk I/O**: Use `@SECRETS@` (FD mode) or `--export` (export mode) — secrets never touch disk
 - **No git commits**: No `.env` files left behind to commit accidentally
 - **Session isolation**: Each terminal session can use different secrets with `--key` flag
-- **Encrypted payloads** (Fernet/AES-128-CBC): Secret content is encrypted with Fernet (AES-128-CBC + HMAC-SHA256) before keyring storage by default, protecting against D-Bus `GetSecret` enumeration attacks. See the section below for details. Use `--unencrypted` to disable.
+- **Encrypted payloads** (AES-256-GCM): Secret content is encrypted with AES-256-GCM before keyring storage by default, protecting against D-Bus `GetSecret` enumeration attacks. See the section below for details. Use `--unencrypted` to disable.
 - **File-backed keyring** (headless extra): Secrets live in a `0600` file instead of the OS keyring. kleys still encrypts by default, but any process that can read the file can read the ciphertext. See [Headless environments](docs/HEADLESS.md).
 
 ### Why Encrypted Mode Matters: The Keyring Enumeration Attack
@@ -570,7 +587,7 @@ for item in col.get_all_items():
 
 This is **not a vulnerability** in the keyring — it is by design. The keyring service provides session-level isolation (secrets are encrypted at rest when the session is locked), but once you unlock your keyring at login, any process sharing your D-Bus session can retrieve every secret in plaintext.
 
-**This is why kleys encrypts by default.** When using encrypted mode (Fernet/AES-128-CBC, enabled by default):
+**This is why kleys encrypts by default.** When using encrypted mode (AES-256-GCM, enabled by default):
 
 - An enumerating attacker sees only **ciphertext** — meaningless without the decryption password
 - The decryption password is **never stored in the keyring** (resolved via interactive prompt, environment variable, or `--password` flag)

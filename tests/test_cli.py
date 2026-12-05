@@ -411,6 +411,44 @@ class TestHandleLookup:
         mock_error.assert_called_once()
         assert "decrypt" in mock_error.call_args[0][0].lower()
 
+    def test_unknown_version_exits_with_specific_error(
+        self, mocker: MockerFixture
+    ) -> None:
+        mocker.patch(
+            "kleys.keyring_.lookup",
+            return_value="kleys-enc:v3:encrypted:b64==",
+        )
+        resolve = mocker.patch("kleys.cli.resolve_decrypt_password")
+        decrypt = mocker.patch("kleys.crypto.decrypt")
+        mock_error = mocker.patch("kleys.cli.error")
+
+        with pytest.raises(SystemExit):
+            cli._handle_lookup(["--key", "myapp"])
+
+        resolve.assert_not_called()
+        decrypt.assert_not_called()
+        mock_error.assert_called_once()
+        message = mock_error.call_args[0][0].lower()
+        assert "unsupported payload version" in message
+        assert "newer kleys version" in message
+        assert "corrupted" in message
+
+    def test_v1_lookup_does_not_migrate(self, mocker: MockerFixture) -> None:
+        mocker.patch(
+            "kleys.keyring_.lookup",
+            return_value="kleys-enc:v1:encrypted:b64==",
+        )
+        mocker.patch(
+            "kleys.cli.resolve_decrypt_password", return_value="thepassword"
+        )
+        mocker.patch("kleys.crypto.decrypt", return_value="KEY=value")
+        mocker.patch("kleys.cli.info")
+        store = mocker.patch("kleys.cli.kr.store")
+
+        cli._handle_lookup(["--key", "myapp"])
+
+        store.assert_not_called()
+
     def test_plaintext_found_displays(self, mocker: MockerFixture) -> None:
         mocker.patch("kleys.keyring_.lookup", return_value="PLAIN=value")
         mock_info = mocker.patch("kleys.cli.info")
@@ -540,6 +578,27 @@ class TestHandleLookup:
         assert exc.value.code == 1
         out = capsys.readouterr().out
         assert json.loads(out)["error"]["kind"] == "DECRYPT_FAILED"
+
+    def test_json_unknown_version_exits(
+        self, mocker: MockerFixture, capsys
+    ) -> None:
+        mocker.patch(
+            "kleys.keyring_.lookup",
+            return_value="kleys-enc:v3:encrypted:b64==",
+        )
+        decrypt = mocker.patch("kleys.crypto.decrypt")
+
+        with pytest.raises(SystemExit) as exc:
+            cli._handle_lookup(["--key", "myapp", "--json"])
+
+        assert exc.value.code == 1
+        decrypt.assert_not_called()
+        out = capsys.readouterr().out
+        error = json.loads(out)["error"]
+        assert error["kind"] == "UNSUPPORTED_VERSION"
+        assert "unsupported payload version" in error["message"].lower()
+        assert "newer kleys version" in error["message"].lower()
+        assert "corrupted" in error["message"].lower()
 
     def test_json_backend_unavailable_exits(
         self, mocker: MockerFixture, capsys

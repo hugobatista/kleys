@@ -119,6 +119,13 @@ def _try_load_from_keyring(
     if crypto.is_encrypted(payload):
         if plaintext_mode:
             return None
+        if crypto.payload_version(payload) == "unknown":
+            console.error(
+                "Error: Encrypted entry uses an unsupported payload version."
+                " The payload may have been created by a newer kleys version"
+                " or may be corrupted. Upgrade kleys or re-store the entry."
+            )
+            sys.exit(1)
         pw = resolve_decrypt_password(password)
         if pw is None:
             console.error(
@@ -133,6 +140,15 @@ def _try_load_from_keyring(
                 "Error: Decryption failed. Wrong password or corrupted data."
             )
             sys.exit(1)
+        # Best-effort upgrade: a failed write must not block the command.
+        if crypto.needs_migration(payload):
+            try:
+                kr.store(app_name, crypto.encrypt(decrypted, pw))
+            except (KeyringUnavailableError, OSError):
+                console.warn(
+                    f"Warning: could not upgrade entry for '{app_name}' to"
+                    " AES-256-GCM; keeping the v1 payload."
+                )
         return decrypted
     if not plaintext_mode:
         console.info(

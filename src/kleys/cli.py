@@ -70,7 +70,7 @@ Options:
                         to the subprocess (overrides file mode, no temp
                         file created). The secrets content must be in
                         valid KEY=VALUE format per line.
-  --password PASSWORD   Encrypt secrets with a password (Fernet/AES-128-CBC).
+  --password PASSWORD   Encrypt secrets with a password (AES-256-GCM).
                         If PASSWORD is omitted, resolves from
                         KLEYS_PASSWORD env var or prompts.
   --unencrypted, -u     Disable encryption, store/retrieve secrets as
@@ -120,8 +120,8 @@ Options:
                           read from --password or KLEYS_PASSWORD only.
                           The OS keyring may still prompt to unlock.
                           Failure kinds: NO_SECRETS, NO_PASSWORD,
-                          DECRYPT_FAILED, BACKEND_UNAVAILABLE,
-                          INTERNAL_ERROR.
+                          DECRYPT_FAILED, UNSUPPORTED_VERSION,
+                          BACKEND_UNAVAILABLE, INTERNAL_ERROR.
                           The stored content is parsed as KEY=VALUE lines;
                           blank lines, # comments and lines without '=' are
                           skipped. Content not in KEY=VALUE format yields
@@ -146,7 +146,7 @@ Options:
                           (default: current folder name)
   --secrets-file FILE, -f FILE
                           Path to read secrets from (default: .env)
-  --password PASSWORD     Encrypt secrets with a password (Fernet/AES-128-CBC).
+  --password PASSWORD     Encrypt secrets with a password (AES-256-GCM).
                           If PASSWORD is omitted, resolves from
                           KLEYS_PASSWORD env var or prompts.
   --unencrypted, -u       Disable encryption, store secrets as plaintext
@@ -356,6 +356,18 @@ def _lookup_and_emit(
         sys.exit(1)
 
     if crypto.is_encrypted(payload):
+        # Lookup is read-only: unlike `run`, it never upgrades v1 entries.
+        if crypto.payload_version(payload) == "unknown":
+            message = (
+                "Encrypted entry uses an unsupported payload version."
+                " The payload may have been created by a newer kleys version"
+                " or may be corrupted. Upgrade kleys or re-store the entry."
+            )
+            if json_mode:
+                _emit_lookup_json_error("UNSUPPORTED_VERSION", message)
+            else:
+                error(f"Error: {message}")
+            sys.exit(1)
         if json_mode:
             decrypt_password = password or os.environ.get("KLEYS_PASSWORD")
         else:

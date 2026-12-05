@@ -8,7 +8,7 @@ kleys is organized into focused modules that handle distinct concerns: CLI argum
 graph TD
     cli["cli.py<br/>(entry, arg parse)"] --> modes["modes.py<br/>(orchestrator)"]
     cli --> keyring["keyring_.py<br/>(keyring API)"]
-    cli --> crypto["crypto.py<br/>(Fernet)"]
+    cli --> crypto["crypto.py<br/>(AES-256-GCM)"]
     
     modes --> keyring
     modes --> crypto
@@ -19,7 +19,7 @@ graph TD
     keyring --> keyring_lib["keyring library"]
     utils --> os["os / tempfile"]
     crypto --> pbkdf2["PBKDF2-HMAC-SHA256"]
-    crypto --> fernet["Fernet<br/>AES-128-CBC + HMAC"]
+    crypto --> aesgcm["AES-256-GCM"]
     password --> typer["typer.prompt"]
     
     style cli fill:#e1f5ff
@@ -37,10 +37,12 @@ graph TD
 | **cli.py** | Entry point (`kleys.cli:main`). Manual arg parsing. Routes to `run`/`lookup`/`clear` handlers. |
 | **modes.py** | **Orchestrator.** `dispatch()` handles: keyring lookup via `_try_load_from_keyring()` (Phases 1–2), optional `.env` import via `_offer_store_file()` (Phase 0, only when key missing), paste fallback via `_interactive_prompt_and_store()` (Phase 3), mode selection, subprocess execution. |
 | **keyring_.py** | Thin wrapper over `keyring` library. Stores each app under a single entry `kleys:{app}` with fixed username `"secrets"`. |
-| **crypto.py** | Fernet encryption (AES-128-CBC + HMAC-SHA256). PBKDF2: SHA256, 600K iterations, random 16-byte salt. |
+| **crypto.py** | AES-256-GCM encryption (v2) with legacy Fernet (AES-128-CBC) decryption (v1). PBKDF2: SHA256, 600K iterations, random 16-byte salt, fresh 96-bit nonce. |
 | **password.py** | Password resolution: `--password` > `KLEYS_PASSWORD` env > interactive prompt. Encrypt confirms twice; decrypt once. |
 | **utils.py** | Temp file creation (`chmod 600`) and cleanup via `atexit` + signal handlers (`SIGINT`, `SIGTERM`). |
 | **console.py** | Output styling: `info`, `success`, `warn`, `error`, `cmd` using `typer.secho`. |
+
+The `v1`/`v2` markers in encrypted payloads are encryption format versions, not kleys package versions.
 
 ## Secrets Routing: Per-Mode Data Flow
 
@@ -145,7 +147,7 @@ Secrets are resolved in two steps — keyring lookup first, then optional `.env`
 flowchart TD
     subgraph Phases1and2["Phases 1–2 — keyring lookup (tried first)"]
         P1["kr.lookup('{app}')"]
-        P1 -- "encrypted payload<br/>(kleys-enc:v1: marker)" --> Decrypt["resolve password<br/>crypto.decrypt()"]
+        P1 -- "encrypted payload<br/>(kleys-enc: envelope)" --> Decrypt["resolve password<br/>crypto.decrypt()"]
         P1 -- "plaintext payload" --> Return["return secrets"]
         Decrypt --> Return
         P1 -- "not found" --> Phase0
@@ -166,7 +168,7 @@ flowchart TD
     end
 ```
 
-1. **Phases 1–2 — Keyring lookup (tried first):** Before any file interaction, `_try_load_from_keyring()` checks the keyring for a single entry (`kleys:{app}`, username `secrets`). If found, the payload marker `kleys-enc:v1:` decides whether to decrypt or return the plaintext. Secrets are returned immediately and the `.env` file on disk (if any) is silently ignored. This avoids asking about importing a file every time the keyring is already configured.
+1. **Phases 1–2 — Keyring lookup (tried first):** Before any file interaction, `_try_load_from_keyring()` checks the keyring for a single entry (`kleys:{app}`, username `secrets`). If found, the versioned `kleys-enc:` envelope decides whether to decrypt or return the plaintext. v1 entries are re-encrypted as v2 after a successful decrypt. Secrets are returned immediately and the `.env` file on disk (if any) is silently ignored. This avoids asking about importing a file every time the keyring is already configured.
 
 2. **Phase 0 — `.env` import (only when keyring empty):** Only if Phases 1–2 returned nothing and a `.env` file exists (non-FD mode), the user is asked whether to import it into the keyring. On "yes", the file is stored and removed, then a keyring retry fetches the freshly-stored content. On "no", the `.env` file is ignored (in file mode, a warning is shown before overwriting the existing `.env` with the temp file from the paste step).
 
