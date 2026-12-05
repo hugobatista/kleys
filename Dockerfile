@@ -9,7 +9,7 @@ COPY --from=uv-dist /uv /uvx /usr/local/bin/
 COPY pyproject.toml uv.lock README.md ./
 COPY src src/
 
-RUN uv export --no-dev --no-emit-project -o requirements.txt \
+RUN uv export --no-dev --no-emit-project --extra headless -o requirements.txt \
  && uv build
 
 FROM python:3.12-slim@sha256:090ba77e2958f6af52a5341f788b50b032dd4ca28377d2893dcf1ecbdfdfe203
@@ -37,8 +37,7 @@ WORKDIR /app
 
 COPY --chown=${UID}:${GID} --from=builder /tmp/requirements.txt ./
 RUN pip install --no-cache --upgrade pip \
- && pip install --no-cache --require-hashes -r ./requirements.txt \
- && pip install --no-cache keyrings.alt
+ && pip install --no-cache --require-hashes -r ./requirements.txt
 
 COPY --chown=${UID}:${GID} --from=builder /tmp/dist/*.whl /tmp/
 RUN pip install --no-cache /tmp/*.whl && rm /tmp/*.whl
