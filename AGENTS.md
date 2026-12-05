@@ -8,6 +8,13 @@ uv run hatch run typecheck # runs mypy (config in pyproject.toml)
 uv run hatch run validate  # lint → format-check → test → typecheck
 ```
 
+## Python version
+
+The runtime version lives in `.python-version`; `uv` reads it automatically.
+Renovate bumps it together with the Dockerfile and `requires-python`. Do not
+hardcode Python versions in workflows, mypy, or Ruff. Update `README.md` and
+`CONTRIBUTING.md` when the minimum changes.
+
 ## Entrypoint
 
 `kleys.cli:main` → manual arg parsing → subcommand dispatcher.

@@ -50,7 +50,6 @@ jobs:
       with:
         version-file: pyproject.toml
         resolution-strategy: lowest
-        python-version: "3.12"
 
     - name: Resolve unkernel version
       id: unkernel

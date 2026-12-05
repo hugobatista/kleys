@@ -23,13 +23,9 @@ concurrency:
 
 jobs:
   test:
-    name: test (py${{ matrix.python-version }})
+    name: test
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
 
     steps:
       - name: Echo current date and time
@@ -47,7 +43,6 @@ jobs:
         with:
           version-file: pyproject.toml
           resolution-strategy: lowest
-          python-version: ${{ matrix.python-version }}
 
       - name: Sync dependencies
         run: uv sync --frozen --no-dev --group test --no-install-project

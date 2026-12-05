@@ -53,7 +53,7 @@ kleys --export -- npm run dev                # all four, every time
 
 ## Prerequisites
 
-- **Python 3.11+**
+- **Python 3.12+**
 - A keyring service: GNOME Keyring, KWallet, macOS Keychain, or Windows Credential Manager
 - For containers, CI or VMs without D-Bus: the optional `headless` extra
   (see [Headless environments](docs/HEADLESS.md))

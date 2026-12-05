@@ -43,7 +43,6 @@ jobs:
         with:
           version-file: pyproject.toml
           resolution-strategy: lowest
-          python-version: "3.11"
 
       - name: Sync dependencies
         run: uv sync --frozen --no-dev --group lint --no-install-project
