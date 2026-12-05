@@ -55,6 +55,8 @@ kleys --export -- npm run dev                # all four, every time
 
 - **Python 3.11+**
 - A keyring service: GNOME Keyring, KWallet, macOS Keychain, or Windows Credential Manager
+- For containers, CI or VMs without D-Bus: the optional `headless` extra
+  (see [Headless environments](docs/HEADLESS.md))
 
 ## Installation
 
@@ -76,6 +78,23 @@ Or with pipx:
 pipx install kleys
 ```
 
+### Headless / containers
+
+Containers, CI runners and VMs usually have no D-Bus session bus or Secret
+Service provider. Install the optional file-backed keyring:
+
+```bash
+uv tool install "kleys[headless]"
+# or
+pipx install "kleys[headless]"
+# or one-off with uvx
+uvx --with keyrings.alt kleys show
+```
+
+Run `kleys doctor` to see the selected backend and a recommendation. See
+[Headless environments](docs/HEADLESS.md) for details and security
+trade-offs.
+
 ### From source
 
 ```bash
@@ -95,6 +114,7 @@ kleys [OPTIONS] -- COMMAND [ARGS...]
 kleys store [--key KEY] [--secrets-file FILE]
 kleys lookup [--key KEY] [--password PASSWORD]
 kleys clear [--key KEY]
+kleys doctor
 ```
 
 Both forms are accepted: `kleys [OPTIONS] COMMAND [ARGS...]` and
@@ -108,6 +128,7 @@ Both forms are accepted: `kleys [OPTIONS] COMMAND [ARGS...]` and
 | `store` | `add` | Store secrets for a key without running a command |
 | `lookup` | `show`, `list` | Display all stored secrets for a key |
 | `clear` | `delete`, `rm` | Delete all stored secrets for a key |
+| `doctor` | `diagnose` | Diagnose the keyring backend and environment |
 
 ### Run Options
 
@@ -529,6 +550,7 @@ To migrate:
 - **No git commits**: No `.env` files left behind to commit accidentally
 - **Session isolation**: Each terminal session can use different secrets with `--key` flag
 - **Encrypted payloads** (Fernet/AES-128-CBC): Secret content is encrypted with Fernet (AES-128-CBC + HMAC-SHA256) before keyring storage by default, protecting against D-Bus `GetSecret` enumeration attacks. See the section below for details. Use `--unencrypted` to disable.
+- **File-backed keyring** (headless extra): Secrets live in a `0600` file instead of the OS keyring. kleys still encrypts by default, but any process that can read the file can read the ciphertext. See [Headless environments](docs/HEADLESS.md).
 
 ### Why Encrypted Mode Matters: The Keyring Enumeration Attack
 
@@ -605,6 +627,27 @@ Use the `clear` subcommand to delete all stored secrets for a key:
 kleys clear
 kleys clear --key myproject
 ```
+
+### "No keyring backend is available"
+
+The environment running kleys has no usable keyring backend. Run:
+
+```bash
+kleys doctor
+```
+
+Common causes:
+
+- **Container, CI or VM without D-Bus.** Install the file-backed keyring:
+  `uv tool install --force "kleys[headless]"`, or use
+  `uvx --with keyrings.alt kleys ...`.
+- **`uvx` / `uv tool` / `pipx` environment.** These tools use isolated
+  environments and cannot see packages installed with `apt`. Install the
+  binding or extra inside that same environment.
+- **D-Bus exists but the provider is not running.** Start GNOME Keyring or
+  KWallet in the session, or use the `headless` extra.
+
+See [Headless environments](docs/HEADLESS.md) for the full decision table.
 
 ## Uninstallation
 

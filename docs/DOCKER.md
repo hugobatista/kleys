@@ -1,6 +1,8 @@
 ## Docker
 
-The image ships with **two keyring backends**: `keyrings.alt` (file-backed, standalone) and `python3-secretstorage` (D-Bus, connects to host keyring). Choose your workflow at `docker run`:
+The image ships with **two keyring backends**: `keyrings.alt` (file-backed, standalone) and `python3-secretstorage` (D-Bus, connects to host keyring). Because `keyrings.alt` is already installed, the `headless` extra is not needed inside this image. Run `kleys doctor` in the container to confirm which backend was selected. See [Headless environments](HEADLESS.md) for the general guidance.
+
+Choose your workflow at `docker run`:
 
 | Workflow | Run command | Persistence |
 |----------|-------------|-------------|

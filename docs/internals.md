@@ -33,7 +33,24 @@ These steps are for maintainers only.
    gh workflow run create_draft_release.yml --ref main
    ```
 
-6. Review the draft release notes and publish the release manually when
+6. Run the advisory unkernel end-to-end test against the release branch:
+
+   ```bash
+   gh workflow run unkernel-e2e.yml \
+     --ref "release/vX.Y.Z"
+   ```
+
+   The draft workflow triggers the same test automatically. It resolves
+   `latest` to a concrete unkernel version and records it in the job summary.
+   To pin a specific version, use
+   `gh workflow run unkernel-e2e.yml -f unkernel_version=<version>`.
+
+   The result is **advisory**: a failure does not block publishing. Review it
+   and decide whether the failure is an accepted unkernel limitation.
+
+7. Review the draft release notes and publish the release manually when
    satisfied.
 
-Publishing the GitHub release triggers the `pypi` workflow.
+Publishing the GitHub release triggers the `pypi` workflow. The `pypi` job
+does not depend on `unkernel-e2e` and publishes even if the advisory test
+failed.

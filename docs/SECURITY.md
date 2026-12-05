@@ -280,6 +280,49 @@ kleys --unencrypted -- npm start
 
 ---
 
+## File-Backed Keyring (Headless)
+
+In containers, CI and VMs without D-Bus, the optional `headless` extra makes
+`keyring` fall back to `keyrings.alt.file.PlaintextKeyring`. This keeps
+kleys usable where no system keyring exists, at the cost of a different
+storage model.
+
+**What changes:**
+
+- The payload is stored in a single INI file, by default
+  `${XDG_DATA_HOME:-~/.local/share}/python_keyring/keyring_pass.cfg`.
+- The file is created with mode `0600`.
+- There is no OS-level lock, unlock or session isolation. Anyone who can read
+  the file can read every entry.
+- kleys encryption still applies by default, so the file contains
+  `kleys-enc:v1:` ciphertext, not plaintext.
+
+**What does not change:**
+
+- The PBKDF2 + Fernet protocol described above.
+- The requirement to keep `KLEYS_PASSWORD` outside the keyring file.
+
+**Risk summary:**
+
+| Threat | Protection |
+|---|---|
+| Casual file inspection | Ciphertext (default encryption) + `0600` |
+| Process with read access to the file | Ciphertext; plaintext with `--unencrypted` |
+| Filesystem or volume compromise | Ciphertext, but the file can be copied and attacked offline |
+| Shared multi-user host | Not recommended; use a system keyring |
+
+**Recommendations:**
+
+1. Keep encryption enabled and provide `KLEYS_PASSWORD` from a CI secret store.
+2. Put `XDG_DATA_HOME` on a volume with restricted access and copy it only
+   when necessary.
+3. Do not place the file in a shared directory or a world-readable path.
+4. Delete the file or volume when the environment is destroyed.
+
+kleys prints a one-time warning to **stderr** when all effective backends are
+file-based. `kleys doctor` reports the backend, the file path and the
+D-Bus/Secret Service state. See [Headless environments](HEADLESS.md).
+
 ## Best Practices
 
 1. **Always use encryption** (default) on personal machines and development workstations.
@@ -289,6 +332,8 @@ kleys --unencrypted -- npm start
 5. **Rotate secrets regularly** using `kleys clear` and re-entering them.
 6. **Use different `--key` names** for different environments (dev, staging, prod) to avoid confusion.
 7. **Never put secrets in version control** — not even encrypted `.env` files. Use kleys instead.
+8. **In headless environments, restrict the file-backed keyring** to a
+   private volume and keep encryption enabled, as described above.
 
 ---
 
