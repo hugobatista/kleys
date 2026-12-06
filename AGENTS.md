@@ -15,6 +15,19 @@ Renovate bumps it together with the Dockerfile and `requires-python`. Do not
 hardcode Python versions in workflows, mypy, or Ruff. Update `README.md` and
 `CONTRIBUTING.md` when the minimum changes.
 
+## Dependencies and supply chain
+
+This is a security project. Do not add new dependencies.
+
+- Prefer the Python standard library. If no stdlib equivalent exists, prefer a
+  dependency that is already in the project.
+- Any proposal to add a dependency must include a matrix with: who maintains
+  it, release history, license, transitive dependencies, attack surface, and
+  pros/cons. Add it only with explicit maintainer approval.
+- When adding hashes to files, update `renovate.json` with the policy that
+  keeps those hashes updated (for example a `pip-compile` manager rule and
+  `lockFileMaintenance`). Do not add a hash that Renovate cannot maintain.
+
 ## Entrypoint
 
 `kleys.cli:main` → manual arg parsing → subcommand dispatcher.
