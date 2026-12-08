@@ -1,6 +1,5 @@
 [![GitHub Tag](https://img.shields.io/github/v/tag/hugobatista/kleys?logo=github&label=latest)](https://go.hugobatista.com/gh/kleys/releases)
-[![Lint](https://img.shields.io/github/actions/workflow/status/hugobatista/kleys/lint.yml?label=Lint)](https://go.hugobatista.com/gh/kleys/actions/workflows/lint.yml)
-[![Test](https://img.shields.io/github/actions/workflow/status/hugobatista/kleys/test.yml?label=Test)](https://go.hugobatista.com/gh/kleys/actions/workflows/test.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/hugobatista/kleys/ci.yml?label=CI)](https://go.hugobatista.com/gh/kleys/actions/workflows/ci.yml)
 [![PyPI - Version](https://img.shields.io/pypi/v/kleys.svg)](https://pypi.org/project/kleys)
 [![GHCR Tag](https://img.shields.io/github/v/tag/hugobatista/kleys?logo=docker&logoColor=white&label=GHCR)](https://go.hugobatista.com/gh/kleys/packages)
 
