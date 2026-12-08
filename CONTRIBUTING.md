@@ -20,7 +20,7 @@ PRs that are too large to review efficiently will be asked to be split.
 
 ## Prerequisites
 
-- **Python 3.12+** — the runtime version lives in `.python-version`; `uv` reads it automatically. Renovate updates `.python-version`, the Dockerfile and `requires-python` together. Update the `Python X.Y+` line here and in `README.md` when the minimum changes.
+- **Python** — see `pyproject.toml` for the supported floor. The runtime version lives in `.python-version`; `uv` reads it automatically. Dependency and runtime updates are managed by Renovate; see `renovate.json` and the shared presets.
 - **uv** (installed globally) — see [docs.astral.sh/uv](https://docs.astral.sh/uv/)
 
 ## Getting Started

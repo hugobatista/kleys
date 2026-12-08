@@ -11,9 +11,9 @@ uv run hatch run validate  # lint → format-check → test → typecheck
 ## Python version
 
 The runtime version lives in `.python-version`; `uv` reads it automatically.
-Renovate bumps it together with the Dockerfile and `requires-python`. Do not
-hardcode Python versions in workflows, mypy, or Ruff. Update `README.md` and
-`CONTRIBUTING.md` when the minimum changes.
+Dependency and runtime updates are managed by Renovate; see `renovate.json`
+and the shared presets. Do not hardcode Python versions in workflows, mypy,
+or Ruff. The Python floor is defined in `pyproject.toml`.
 
 ## Dependencies and supply chain
 
