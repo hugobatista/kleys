@@ -57,7 +57,7 @@ def create_temp_env(content: str, path: str | None = None) -> str:
     if path is None:
         fd, path = tempfile.mkstemp(suffix=".env", prefix="kleys-")
         os.close(fd)
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         f.write(content)
     if sys.platform != "win32":
         os.chmod(path, 0o600)

@@ -39,6 +39,50 @@ class TestOfferStoreFile:
         assert result is True
         kr_store.assert_called_once_with("myapp", "encrypted-blob")
 
+    def test_reads_non_ascii_content(
+        self, mocker: MockerFixture, tmp_path: Path
+    ) -> None:
+        file = tmp_path / ".env"
+        file.write_text("PASSWORD=p\u00e3ssw\u00f6rd\n", encoding="utf-8")
+        mocker.patch("typer.prompt", return_value="y")
+        kr_store = mocker.patch("kleys.modes.kr.store")
+        result = modes._offer_store_file(str(file), "myapp", None, True)
+        assert result is True
+        kr_store.assert_called_once_with(
+            "myapp", "PASSWORD=p\u00e3ssw\u00f6rd\n"
+        )
+
+    def test_invalid_utf8_exits_with_friendly_error(
+        self, mocker: MockerFixture, tmp_path: Path, capsys
+    ) -> None:
+        file = tmp_path / ".env"
+        file.write_bytes(b"KEY=\xff\n")
+        mocker.patch("typer.prompt", return_value="y")
+        kr_store = mocker.patch("kleys.modes.kr.store")
+        with pytest.raises(SystemExit) as exc:
+            modes._offer_store_file(str(file), "myapp", None, True)
+        assert exc.value.code == 1
+        assert "is not valid UTF-8" in capsys.readouterr().err
+        kr_store.assert_not_called()
+
+    def test_read_os_error_exits_with_friendly_error(
+        self, mocker: MockerFixture, tmp_path: Path, capsys
+    ) -> None:
+        file = tmp_path / ".env"
+        file.write_text("K=v\n", encoding="utf-8")
+
+        def accept_then_remove(*args: object, **kwargs: object) -> str:
+            file.unlink()
+            return "y"
+
+        mocker.patch("typer.prompt", side_effect=accept_then_remove)
+        kr_store = mocker.patch("kleys.modes.kr.store")
+        with pytest.raises(SystemExit) as exc:
+            modes._offer_store_file(str(file), "myapp", None, True)
+        assert exc.value.code == 1
+        assert "could not read" in capsys.readouterr().err
+        kr_store.assert_not_called()
+
     def test_user_declines(self, mocker: MockerFixture, tmp_path: Path) -> None:
         file = tmp_path / ".env"
         file.write_text("K=v\n")

@@ -54,8 +54,13 @@ class TestCreateTempEnv:
     def test_creates_file_with_content(self) -> None:
         path = utils.create_temp_env("KEY=value\n")
         assert os.path.exists(path)
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             assert f.read() == "KEY=value\n"
+
+    def test_round_trips_non_ascii(self) -> None:
+        path = utils.create_temp_env("PASSWORD=p\u00e3ssw\u00f6rd\n")
+        with open(path, encoding="utf-8") as f:
+            assert f.read() == "PASSWORD=p\u00e3ssw\u00f6rd\n"
 
     @pytest.mark.skipif(
         sys.platform == "win32",

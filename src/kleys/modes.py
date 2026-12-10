@@ -99,8 +99,18 @@ def _offer_store_file(
         typer.echo("")
     if not answer.lower().startswith("y"):
         return False
-    with open(file) as f:
-        content = f.read()
+    try:
+        with open(file, encoding="utf-8") as f:
+            content = f.read()
+    except UnicodeDecodeError:
+        console.error(
+            f"Error: {file} is not valid UTF-8. Re-save it as UTF-8 and retry."
+        )
+        sys.exit(1)
+    except OSError as exc:
+        reason = exc.strerror or str(exc)
+        console.error(f"Error: could not read {file}: {reason}.")
+        sys.exit(1)
     store_content(content, app_name, password, plaintext_mode)
     return True
 
