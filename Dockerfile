@@ -26,19 +26,15 @@ LABEL maintainer="Hugo Batista <code@hugobatista.com>"
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_ROOT_USER_ACTION=ignore \
     XDG_DATA_HOME=/app/data
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3-dbus \
-    python3-secretstorage \
- && rm -rf /var/lib/apt/lists/* \
- && addgroup --system --gid ${GID} ${APP_USER} \
+RUN addgroup --system --gid ${GID} ${APP_USER} \
  && adduser --system --uid ${UID} --gid ${GID} --home /app --shell /sbin/nologin ${APP_USER} \
  && mkdir -p /app/data && chown -R ${APP_USER}:${APP_USER} /app
 
 WORKDIR /app
 
 COPY --chown=${UID}:${GID} --from=builder /tmp/requirements.txt ./
-RUN pip install --no-cache --upgrade pip \
- && pip install --no-cache --require-hashes -r ./requirements.txt
+RUN pip install --no-cache --require-hashes -r ./requirements.txt \
+ && python -c "import jeepney, keyrings.alt, secretstorage"
 
 COPY --chown=${UID}:${GID} --from=builder /tmp/dist/*.whl /tmp/
 RUN pip install --no-cache /tmp/*.whl && rm /tmp/*.whl

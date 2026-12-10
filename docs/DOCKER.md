@@ -1,6 +1,6 @@
 ## Docker
 
-The image ships with **two keyring backends**: `keyrings.alt` (file-backed, standalone) and `python3-secretstorage` (D-Bus, connects to host keyring). Because `keyrings.alt` is already installed, the `headless` extra is not needed inside this image. Run `kleys doctor` in the container to confirm which backend was selected. See [Headless environments](HEADLESS.md) for the general guidance.
+The image ships with **two keyring backends**: `keyrings.alt` (file-backed, standalone) and `secretstorage` (D-Bus, connects to the host keyring). Both come from PyPI: `secretstorage` is a dependency of `keyring` on Linux, and `keyrings.alt` comes from the `headless` extra. No Debian keyring packages are used. Because `keyrings.alt` is already installed, the `headless` extra is not needed inside this image. Run `kleys doctor` in the container to confirm which backend was selected. See [Headless environments](HEADLESS.md) for the general guidance.
 
 Choose your workflow at `docker run`:
 
