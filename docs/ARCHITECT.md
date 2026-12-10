@@ -18,7 +18,7 @@ graph TD
     
     keyring --> keyring_lib["keyring library"]
     utils --> os["os / tempfile"]
-    crypto --> pbkdf2["PBKDF2-HMAC-SHA256"]
+    crypto --> kdf["scrypt (v2) / PBKDF2 (v1)"]
     crypto --> aesgcm["AES-256-GCM"]
     password --> typer["typer.prompt"]
     
@@ -37,9 +37,9 @@ graph TD
 | **cli.py** | Entry point (`kleys.cli:main`). Manual arg parsing. Routes to `run`/`lookup`/`clear` handlers. |
 | **modes.py** | **Orchestrator.** `dispatch()` handles: keyring lookup via `_try_load_from_keyring()` (Phases 1–2), optional `.env` import via `_offer_store_file()` (Phase 0, only when key missing), paste fallback via `_interactive_prompt_and_store()` (Phase 3), mode selection, subprocess execution. |
 | **keyring_.py** | Thin wrapper over `keyring` library. Stores each app under a single entry `kleys:{app}` with fixed username `"secrets"`. |
-| **crypto.py** | AES-256-GCM encryption (v2) with legacy Fernet (AES-128-CBC) decryption (v1). PBKDF2: SHA256, 600K iterations, random 16-byte salt, fresh 96-bit nonce. |
+| **crypto.py** | AES-256-GCM encryption (v2) with legacy Fernet (AES-128-CBC) decryption (v1). v2: scrypt `n=2**14`, `r=8`, `p=1`, random 16-byte salt, fresh 96-bit nonce, AAD `kleys:v2:<app>`. v1: PBKDF2-SHA256, 600K iterations. |
 | **password.py** | Password resolution: `--password` > `KLEYS_PASSWORD` env > interactive prompt. Encrypt confirms twice; decrypt once. |
-| **utils.py** | Temp file creation (`chmod 600`) and cleanup via `atexit` + signal handlers (`SIGINT`, `SIGTERM`). |
+| **utils.py** | Temp file creation with mode `0600` and `O_NOFOLLOW` (symlinks refused), plus cleanup via `atexit` + signal handlers (`SIGINT`, `SIGTERM`). |
 | **console.py** | Output styling: `info`, `success`, `warn`, `error`, `cmd` using `typer.secho`. |
 
 The `v1`/`v2` markers in encrypted payloads are encryption format versions, not kleys package versions.

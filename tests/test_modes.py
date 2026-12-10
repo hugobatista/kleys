@@ -194,7 +194,7 @@ class TestTryLoadFromKeyring:
         kr_store = mocker.patch("kleys.modes.kr.store")
         result = modes._try_load_from_keyring("myapp", None, False)
         assert result == "decrypted-content"
-        encrypt.assert_called_once_with("decrypted-content", "pw")
+        encrypt.assert_called_once_with("decrypted-content", "pw", "myapp")
         kr_store.assert_called_once_with("myapp", "v2-blob")
 
     def test_v2_entry_is_not_migrated(self, mocker: MockerFixture) -> None:

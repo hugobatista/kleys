@@ -100,7 +100,7 @@ bus = secretstorage.dbus_init()
 col = secretstorage.get_default_collection(bus)
 for item in col.get_all_items():
     secret = item.get_secret().decode()
-    # secret = "kleys-enc:v2:base64_salt:base64_nonce:base64_ciphertext"
+    # secret = "kleys-enc:v2:scrypt:16384:8:1:salt:nonce:ciphertext"
     # Useless without the decryption password
     print(f"Found ciphertext: {secret}")
 ```
@@ -110,7 +110,9 @@ for item in col.get_all_items():
 2. `KLEYS_PASSWORD` env var
 3. Interactive prompt (TTY only)
 
-Without the password, the ciphertext is cryptographically secure against brute-force (600K PBKDF2 iterations).
+Without the password, the ciphertext is cryptographically secure against
+brute-force: v2 uses scrypt (~16 MiB per guess) and v1 uses 600K PBKDF2
+iterations.
 
 ---
 
@@ -126,59 +128,73 @@ versions.
 |---|---|---|
 | Marker | `kleys-enc:v1:` | `kleys-enc:v2:` |
 | Cipher | Fernet: AES-128-CBC + HMAC-SHA256 | AES-256-GCM |
-| Key use | PBKDF2 32 B, split into 16 B HMAC + 16 B AES | PBKDF2 32 B used directly as the AES-256 key |
+| KDF | PBKDF2-HMAC-SHA256, 600K iterations | scrypt `n=2**14`, `r=8`, `p=1` |
+| Key use | PBKDF2 32 B, split into 16 B HMAC + 16 B AES | scrypt 32 B used directly as the AES-256 key |
 | Nonce/IV | 128-bit IV inside the Fernet token | 12-byte nonce in the payload |
 | Authentication | HMAC-SHA256 (Fernet) | 128-bit GCM tag |
-| Payload | `<salt_b64>:<fernet_token>` | `<salt_b64>:<nonce_b64>:<ciphertext_b64>` |
+| Binding | None | AAD `kleys:v2:<app_name>` |
+| Payload | `<salt_b64>:<fernet_token>` | `scrypt:<n>:<r>:<p>:<salt_b64>:<nonce_b64>:<ciphertext_b64>` |
 | Writes | Read-only legacy | New writes |
 
-### Key Derivation (PBKDF2)
+### Key Derivation (v2: scrypt)
 
 ```mermaid
 sequenceDiagram
     participant User
     participant kleys
-    participant PBKDF2 as PBKDF2-HMAC-SHA256
-    
+    participant scrypt
+
     User->>kleys: password (user-provided)
     kleys->>kleys: salt = os.urandom(16)
-    kleys->>PBKDF2: derive_key(password, salt, iterations=600000)
-    PBKDF2->>PBKDF2: HMAC-SHA256 applied 600K times
-    PBKDF2-->>kleys: 32-byte key
-    Note over kleys: v2 uses all 32 bytes as the AES-256 key<br/>v1 splits them for Fernet (16 + 16)
+    kleys->>scrypt: scrypt(password, salt, n=2**14, r=8, p=1)
+    scrypt-->>kleys: 32-byte key
+    Note over kleys: v2 uses all 32 bytes as the AES-256 key
 ```
 
-**Parameters:**
-- **Algorithm:** PBKDF2-HMAC-SHA256
-- **Iterations:** 600,000 (OWASP 2023 recommendation for SHA256)
+**Parameters (v2):**
+- **KDF:** scrypt
+- **Cost:** `n=2**14`, `r=8`, `p=1` (~16 MiB per guess)
 - **Salt:** 16 random bytes per encryption operation (prevents rainbow tables)
 - **Output:** 32 bytes (256 bits)
 
-**Usage:** v2 uses the full 32-byte output as the AES-256-GCM key. v1
-(legacy) uses it as a Fernet key: 16 bytes for the HMAC signing key and
-16 bytes for the AES-128-CBC encryption key.
+**Why scrypt:** PBKDF2 is compute-only, so a GPU can test many passwords in
+parallel with little memory. scrypt makes each guess consume memory, which
+raises the cost of offline guessing if the keyring is copied. The parameters
+are stored in the payload and bounded before use, so the cost can be raised
+later without a new format. Password strength still dominates.
+
+**v1 (legacy):** PBKDF2-HMAC-SHA256 with 600,000 iterations and a 16-byte
+salt. The 32-byte output is split into a 16-byte HMAC key and a 16-byte
+AES-128-CBC key for Fernet.
 
 **Why random salt per operation:** Encrypting the same plaintext with the same password twice produces different ciphertexts. Prevents keyring entries from being compared or pattern-matched.
 
 ### v2 Encryption (AES-256-GCM)
 
 ```
-plaintext + password
+plaintext + password + app_name
   │
-  ├─ PBKDF2(password, salt, 600K iterations) → 32-byte key
+  ├─ scrypt(password, salt, n=2**14, r=8, p=1) → 32-byte key
   ├─ nonce = 12 random bytes
-  ├─ AESGCM(key).encrypt(nonce, plaintext) → ciphertext + 128-bit tag
+  ├─ AESGCM(key).encrypt(nonce, plaintext, aad="kleys:v2:<app_name>")
+  │     → ciphertext + 128-bit tag
   │
-  └─ return: "kleys-enc:v2:" + base64(salt) + ":" + base64(nonce)
-             + ":" + base64(ciphertext)
+  └─ return: "kleys-enc:v2:scrypt:16384:8:1:" + base64(salt)
+             + ":" + base64(nonce) + ":" + base64(ciphertext)
 ```
 
-**Stored in keyring:** `kleys-enc:v2:salt:nonce:ciphertext`
+**Stored in keyring:**
+`kleys-enc:v2:scrypt:16384:8:1:salt:nonce:ciphertext`
 
 **Example:**
 ```
-kleys-enc:v2:c2FsdHNhbHRzYWx0c2FsdA==:bm9uY2Vub25jZW5vbmNl:3q2+7w...
+kleys-enc:v2:scrypt:16384:8:1:c2FsdA==:bm9uY2U=:3q2+7w...
 ```
+
+**Why AAD:** the associated data `kleys:v2:<app_name>` makes the ciphertext
+valid only for its own keyring entry. Without it, an attacker who can write
+to a file-backed keyring could copy a payload from key A to key B and the
+decryption would succeed.
 
 ### v1 Encryption (Fernet, legacy)
 
@@ -206,22 +222,29 @@ The Fernet token is URL-safe base64. Its 128-bit IV is generated by Fernet
 and lives inside the token; v1 has no separate nonce field.
 
 **Versioning:** the `kleys-enc:` prefix is the envelope marker. v2 is
-AES-256-GCM; v1 is the legacy Fernet format. New writes always use v2.
-The v1/v2 numbers are encryption payload format versions, not kleys package
-versions. An unknown version may come from a newer encryption format or from
-a corrupted payload; kleys does not assume which. Unknown versions are
-rejected with an explicit `UNSUPPORTED_VERSION` error instead of being
+AES-256-GCM with scrypt; v1 is the legacy Fernet format. New writes always
+use v2. The v1/v2 numbers are encryption payload format versions, not kleys
+package versions. An unknown version may come from a newer encryption format
+or from a corrupted payload; kleys does not assume which. Unknown versions
+are rejected with an explicit `UNSUPPORTED_VERSION` error instead of being
 treated as plaintext. v1 read support is legacy and will be removed in a
 future major release once the migration window ends.
+
+The v2 format was hardened before its first release. Pre-hardening v2
+payloads created on `main` (three fields, PBKDF2, no AAD) are rejected and
+must be re-stored; no tagged release ever wrote them.
 
 ### Decryption
 
 ```
-v2 payload + password
+v2 payload + password + app_name
   │
-  ├─ split on ":" → salt_b64, nonce_b64, ciphertext_b64
-  ├─ PBKDF2(password, base64_decode(salt), 600K iterations) → 32-byte key
-  ├─ AESGCM(key).decrypt(nonce, ciphertext) → plaintext
+  ├─ split on ":" → algorithm, n, r, p, salt_b64, nonce_b64,
+  │                  ciphertext_b64
+  ├─ validate algorithm=scrypt, n/r/p bounds, salt and nonce lengths
+  ├─ scrypt(password, base64_decode(salt), n, r, p) → 32-byte key
+  ├─ AESGCM(key).decrypt(nonce, ciphertext,
+  │                      aad="kleys:v2:<app_name>") → plaintext
   │
   └─ return plaintext (or None on any error)
 
@@ -235,14 +258,18 @@ v1 payload + password
 ```
 
 **Error handling:** If the password is wrong, the salt/nonce is corrupted,
-or the ciphertext is tampered, `decrypt()` returns `None` and kleys exits
-with an error. Unknown envelope versions also return `None` (fail closed).
+the ciphertext is tampered, or the app name does not match the AAD,
+`decrypt()` returns `None` and kleys exits with an error. Unknown envelope
+versions also return `None` (fail closed). Stored scrypt parameters are
+untrusted and validated (field count, algorithm, `n` power of two and
+bounded, `r=8`, `1 <= p <= 4`) before any key derivation.
 
 **Migration:** v1 entries are upgraded automatically on the first `run`
 that decrypts them. If the keyring write fails, kleys warns and continues
 with the decrypted secrets. Once a v2 payload is written, older kleys
 versions that only understand the v1 marker may treat it as plaintext;
-do not downgrade after migration.
+do not downgrade after migration. A v2 payload is bound to its keyring key;
+renaming an entry requires re-storing its secrets.
 
 ### Why AES-256-GCM
 
@@ -378,7 +405,7 @@ storage model.
 
 **What does not change:**
 
-- The PBKDF2 + AES-256-GCM protocol described above.
+- The scrypt (v2) / PBKDF2 (v1) + AES-256-GCM protocol described above.
 - The requirement to keep `KLEYS_PASSWORD` outside the keyring file.
 
 **Risk summary:**

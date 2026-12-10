@@ -39,7 +39,8 @@ Four subcommands:
 - **clear** (aliases: delete, rm) — delete all stored secrets for an app
 
 Keyring entries use service `kleys:{app}`, username `secrets`. Encrypted payloads
-use the versioned `kleys-enc:` envelope (v2 AES-256-GCM, legacy v1 Fernet;
+use the versioned `kleys-enc:` envelope (v2 AES-256-GCM with scrypt and
+AAD, legacy v1 Fernet;
 v1/v2 are payload format versions, not package versions);
 `crypto.is_encrypted()` detects it and v1 entries are upgraded on `run`. On Linux, the
 `application` attribute is set to `kleys` via `KEYRING_PROPERTY_APPID`. When running a

@@ -508,7 +508,7 @@ class TestHandleLookup:
 
         cli._handle_lookup(["--key", "myapp", "--json"])
 
-        decrypt.assert_called_once_with(mocker.ANY, "envpw")
+        decrypt.assert_called_once_with(mocker.ANY, "envpw", "myapp")
         resolve.assert_not_called()
         out = capsys.readouterr().out
         assert json.loads(out) == {"secrets": {"KEY": "value"}}

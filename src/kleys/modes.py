@@ -57,7 +57,7 @@ def store_content(
                     " --password PASSWORD."
                 )
                 sys.exit(1)
-            kr.store(app_name, crypto.encrypt(content, pw))
+            kr.store(app_name, crypto.encrypt(content, pw, app_name))
     except KeyringUnavailableError:
         _abort_keyring_unavailable()
     if plaintext_mode:
@@ -148,7 +148,7 @@ def _try_load_from_keyring(
                 " KLEYS_PASSWORD."
             )
             sys.exit(1)
-        decrypted = crypto.decrypt(payload, pw)
+        decrypted = crypto.decrypt(payload, pw, app_name)
         if decrypted is None:
             console.error(
                 "Error: Decryption failed. Wrong password or corrupted data."
@@ -157,7 +157,7 @@ def _try_load_from_keyring(
         # Best-effort upgrade: a failed write must not block the command.
         if crypto.needs_migration(payload):
             try:
-                kr.store(app_name, crypto.encrypt(decrypted, pw))
+                kr.store(app_name, crypto.encrypt(decrypted, pw, app_name))
             except (KeyringUnavailableError, OSError):
                 console.warn(
                     f"Warning: could not upgrade entry for '{app_name}' to"

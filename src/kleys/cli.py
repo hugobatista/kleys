@@ -388,7 +388,7 @@ def _lookup_and_emit(
                 " KLEYS_PASSWORD."
             )
             sys.exit(1)
-        secrets = crypto.decrypt(payload, decrypt_password)
+        secrets = crypto.decrypt(payload, decrypt_password, app_name)
         if secrets is None:
             if json_mode:
                 _emit_lookup_json_error(

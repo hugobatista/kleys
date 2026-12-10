@@ -30,7 +30,7 @@ kleys -- python app.py
 
 **Under the hood:** kleys retrieves your secrets from the system keyring and passes them to your command — no permanent `.env` files on disk. It has three modes: **file mode** (default) writes a temp `.env` with secure permissions and deletes it after; **file descriptor mode** (`@SECRETS@`) passes secrets via an in-memory FD with zero disk writes; **export mode** (`--export`) exports secrets as real environment variables without writing any file.
 
-> **🔒 Encryption by default:** All secrets are encrypted with AES-256-GCM (PBKDF2-HMAC-SHA256, 600k iterations) before being stored in the keyring. An attacker who enumerates your keyring gets ciphertext, not plaintext. The decryption key is never stored in the keyring. Use `--unencrypted` only when necessary.
+> **🔒 Encryption by default:** All secrets are encrypted with AES-256-GCM (scrypt, `n=2^14`) before being stored in the keyring. An attacker who enumerates your keyring gets ciphertext, not plaintext. The decryption key is never stored in the keyring. Use `--unencrypted` only when necessary.
 
 ## Why You Need This
 
@@ -469,7 +469,7 @@ kleys --unencrypted -- npm start
 
 **How it works:**
 
-1. Each app has a single keyring entry (`kleys:{key}`, username `secrets`). Encrypted entries use the versioned `kleys-enc:` envelope: v2 (AES-256-GCM) for new writes, v1 (Fernet/AES-128-CBC) for entries created by older versions.
+1. Each app has a single keyring entry (`kleys:{key}`, username `secrets`). Encrypted entries use the versioned `kleys-enc:` envelope: v2 (AES-256-GCM with scrypt and AAD) for new writes, v1 (Fernet/AES-128-CBC) for entries created by older versions.
 2. On lookup, kleys reads the entry and decrypts it according to the payload version. Unknown versions fail closed instead of being treated as plaintext.
 3. On `run`, a v1 entry is automatically re-encrypted as v2 after a successful decrypt. If the keyring write fails, kleys warns and continues with the decrypted secrets. `lookup` never writes.
 4. On first run (no existing entry), you'll be prompted for a password (with confirmation) unless `KLEYS_PASSWORD` or `--password VALUE` is set.
@@ -481,8 +481,10 @@ kleys --unencrypted -- npm start
 **Payload versions:** the `v1`/`v2` in `kleys-enc:v1:`/`kleys-enc:v2:` are encryption-format versions, not kleys package versions. They identify how the ciphertext is encoded (Fernet vs AES-256-GCM); a kleys release can change without changing the payload version.
 
 **Payload formats:**
-- **v2 (current):** `kleys-enc:v2:<salt_b64>:<nonce_b64>:<ciphertext_b64>` — AES-256-GCM with a 16-byte salt, 12-byte nonce and 128-bit authentication tag.
+- **v2 (current):** `kleys-enc:v2:scrypt:<n>:<r>:<p>:<salt_b64>:<nonce_b64>:<ciphertext_b64>` — AES-256-GCM with scrypt (`n=2^14`, `r=8`, `p=1`), a 16-byte salt, 12-byte nonce, 128-bit authentication tag, and AAD bound to the keyring key.
 - **v1 (legacy):** `kleys-enc:v1:<salt_b64>:<fernet_token>` — Fernet (AES-128-CBC + HMAC-SHA256), read-only.
+
+A v2 payload is bound to its keyring key through the AAD. To move secrets to another key, re-store them; copying the ciphertext to another entry will not decrypt.
 
 See [Security Architecture](docs/SECURITY.md#payload-versions) for the full algorithm.
 
@@ -500,7 +502,7 @@ See [Security Architecture](docs/SECURITY.md#payload-versions) for the full algo
 
 **Security:** Encrypted secrets resist D-Bus `GetSecret` attacks — an attacker who enumerates the keyring gets ciphertext, not plaintext. The decryption key is never stored in the keyring.
 
-**Key derivation:** Uses PBKDF2-HMAC-SHA256 with 600,000 iterations and a random 16-byte salt for each encryption operation. The 32-byte output is used directly as the AES-256 key; every write uses a fresh 96-bit nonce.
+**Key derivation:** v2 uses scrypt (`n=2^14`, `r=8`, `p=1`) with a random 16-byte salt for each encryption operation. The 32-byte output is used directly as the AES-256 key; every write uses a fresh 96-bit nonce and AAD `kleys:v2:<key>`. The scrypt parameters are stored in the payload and validated before use, so the cost can be raised later. v1 entries still use PBKDF2-HMAC-SHA256 with 600,000 iterations.
 
 **CI/CD note:** If you run `kleys` in automation without a password, you must add `--unencrypted` or set `KLEYS_PASSWORD`:
 ```bash
