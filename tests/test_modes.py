@@ -9,6 +9,7 @@ from pytest_mock import MockerFixture
 
 from kleys import modes
 from kleys.keyring_ import KeyringUnavailableError
+from kleys.utils import SecretsFileError
 
 
 class TestOfferStoreFile:
@@ -81,6 +82,23 @@ class TestOfferStoreFile:
             modes._offer_store_file(str(file), "myapp", None, True)
         assert exc.value.code == 1
         assert "could not read" in capsys.readouterr().err
+        kr_store.assert_not_called()
+
+    def test_read_secrets_file_error_exits(
+        self, mocker: MockerFixture, tmp_path: Path, capsys
+    ) -> None:
+        file = tmp_path / ".env"
+        file.write_text("K=v\n", encoding="utf-8")
+        mocker.patch("typer.prompt", return_value="y")
+        mocker.patch(
+            "kleys.modes.read_secrets_file",
+            side_effect=SecretsFileError("refusing to read"),
+        )
+        kr_store = mocker.patch("kleys.modes.kr.store")
+        with pytest.raises(SystemExit) as exc:
+            modes._offer_store_file(str(file), "myapp", None, True)
+        assert exc.value.code == 1
+        assert "refusing to read" in capsys.readouterr().err
         kr_store.assert_not_called()
 
     def test_user_declines(self, mocker: MockerFixture, tmp_path: Path) -> None:
@@ -431,7 +449,6 @@ class TestExecFile:
     ) -> None:
         secrets_path = tmp_path / ".env"
         mocker.patch("kleys.utils._FILE_PATH", None)
-        mocker.patch("os.chmod")
         import subprocess
 
         content = "CONTENT=val\n"
@@ -447,7 +464,6 @@ class TestExecFile:
     ) -> None:
         secrets_path = tmp_path / ".env"
         mocker.patch("kleys.utils._FILE_PATH", None)
-        mocker.patch("os.chmod")
         import subprocess
 
         mocker.patch.object(subprocess, "run", side_effect=FileNotFoundError())
@@ -460,7 +476,6 @@ class TestExecFile:
     ) -> None:
         secrets_path = tmp_path / ".env"
         mocker.patch("kleys.utils._FILE_PATH", None)
-        mocker.patch("os.chmod")
         import subprocess
 
         mocker.patch.object(
@@ -473,6 +488,12 @@ class TestExecFile:
         )
         assert result == 126
         assert "Could not execute 'noexec'" in capsys.readouterr().err
+
+    def test_create_error_returns_1(self, tmp_path: Path, capsys) -> None:
+        secrets_path = tmp_path / "missing" / ".env"
+        result = modes._exec_file(["echo"], "CONTENT=val\n", str(secrets_path))
+        assert result == 1
+        assert "could not write" in capsys.readouterr().err
 
 
 class TestEnv:
@@ -620,7 +641,7 @@ class TestDispatch:
             )
         assert exc.value.code == 1
 
-    def test_file_mode(self, mocker: MockerFixture) -> None:
+    def test_file_mode(self, mocker: MockerFixture, tmp_path: Path) -> None:
         mocker.patch("kleys.modes.kr.lookup", return_value=None)
         mocker.patch("typer.prompt", return_value="n")
         mocker.patch("typer.confirm", return_value=True)
@@ -628,10 +649,6 @@ class TestDispatch:
         mocker.patch("builtins.input", side_effect=["KEY=val", EOFError])
         mocker.patch("kleys.modes.resolve_encrypt_password", return_value="pw")
         mocker.patch("kleys.modes.crypto.encrypt", return_value="encrypted")
-        mocker.patch("tempfile.mkstemp", return_value=(3, "/tmp/test.env"))
-        mocker.patch("builtins.open", mocker.mock_open())
-        mocker.patch("os.chmod")
-        mocker.patch("os.close")
         mocker.patch("kleys.utils.setup_cleanup")
         import subprocess
 
@@ -639,7 +656,7 @@ class TestDispatch:
         with pytest.raises(SystemExit) as exc:
             modes.dispatch(
                 command=["echo", "hello"],
-                file=".env",
+                file=str(tmp_path / ".env"),
                 app_name="testapp",
                 source_mode=False,
                 password=None,
@@ -752,10 +769,6 @@ class TestDispatch:
         mocker.patch("kleys.modes.kr.store")
         mocker.patch("kleys.modes.kr.lookup", return_value=None)
         mocker.patch("builtins.input", side_effect=["KEY=val", EOFError])
-        mocker.patch("tempfile.mkstemp", return_value=(3, "/tmp/test.env"))
-        mocker.patch("builtins.open", mocker.mock_open())
-        mocker.patch("os.chmod")
-        mocker.patch("os.close")
         mocker.patch("kleys.utils.setup_cleanup")
         import subprocess
 
@@ -769,7 +782,7 @@ class TestDispatch:
                 password=None,
                 plaintext_mode=False,
             )
-        assert not file.exists()
+        assert file.read_text(encoding="utf-8") == "KEY=val"
         subprocess.run.assert_called_once()
 
     def test_local_file_decline_file_mode(
@@ -784,8 +797,6 @@ class TestDispatch:
         mocker.patch("kleys.modes.kr.store")
         mocker.patch("kleys.modes.kr.lookup", return_value=None)
         mocker.patch("builtins.input", side_effect=["KEY=pasted", ""])
-        mocker.patch("builtins.open", mocker.mock_open())
-        mocker.patch("os.chmod")
         mocker.patch("kleys.utils.setup_cleanup")
         import subprocess
 
@@ -841,8 +852,6 @@ class TestDispatch:
         mocker.patch("kleys.modes.kr.store")
         mocker.patch("kleys.modes.kr.lookup", return_value=None)
         mocker.patch("builtins.input", side_effect=["KEY=val", ""])
-        mocker.patch("builtins.open", mocker.mock_open())
-        mocker.patch("os.chmod")
         mocker.patch("kleys.utils.setup_cleanup")
         import subprocess
 
@@ -901,8 +910,6 @@ class TestDispatch:
         )
         mocker.patch("typer.confirm", return_value=True)
         mocker.patch("typer.echo")
-        mocker.patch("builtins.open", mocker.mock_open())
-        mocker.patch("os.chmod")
         mocker.patch("kleys.utils.setup_cleanup")
         import subprocess
 

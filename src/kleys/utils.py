@@ -1,10 +1,15 @@
 import atexit
+import errno
 import os
 import signal
 import sys
 import tempfile
 
 _FILE_PATH: str | None = None
+
+
+class SecretsFileError(RuntimeError):
+    """Raised when a secrets file cannot be created or read safely."""
 
 
 def parse_env(content: str) -> dict[str, str]:
@@ -52,16 +57,59 @@ def setup_cleanup() -> None:
         signal.signal(signal.SIGTERM, _signal_handler)
 
 
+def _secrets_file_error(
+    path: str, exc: OSError, action: str
+) -> SecretsFileError:
+    if exc.errno == errno.ELOOP:
+        return SecretsFileError(
+            f"refusing to {action} secrets through the symlink '{path}'"
+        )
+    reason = exc.strerror or str(exc)
+    return SecretsFileError(f"could not {action} '{path}': {reason}")
+
+
+def _open_secrets_file(path: str) -> int:
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    try:
+        return os.open(path, flags, 0o600)
+    except OSError as exc:
+        raise _secrets_file_error(path, exc, "write") from exc
+
+
+def read_secrets_file(path: str) -> str:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError as exc:
+        raise _secrets_file_error(path, exc, "read") from exc
+    try:
+        with os.fdopen(fd, encoding="utf-8") as f:
+            return f.read()
+    except OSError as exc:
+        raise _secrets_file_error(path, exc, "read") from exc
+
+
 def create_temp_env(content: str, path: str | None = None) -> str:
     global _FILE_PATH
     if path is None:
-        fd, path = tempfile.mkstemp(suffix=".env", prefix="kleys-")
-        os.close(fd)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(content)
-    if sys.platform != "win32":
-        os.chmod(path, 0o600)
+        try:
+            fd, path = tempfile.mkstemp(suffix=".env", prefix="kleys-")
+        except OSError as exc:
+            reason = exc.strerror or str(exc)
+            raise SecretsFileError(
+                f"could not create a temporary secrets file: {reason}"
+            ) from exc
+    else:
+        fd = _open_secrets_file(path)
     _FILE_PATH = path
+    try:
+        if sys.platform != "win32":
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(content)
+    except OSError as exc:
+        raise _secrets_file_error(path, exc, "write") from exc
     return path
 
 

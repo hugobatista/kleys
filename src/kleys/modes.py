@@ -17,7 +17,13 @@ from kleys.password import (
     resolve_decrypt_password,
     resolve_encrypt_password,
 )
-from kleys.utils import create_temp_env, parse_env, setup_cleanup
+from kleys.utils import (
+    SecretsFileError,
+    create_temp_env,
+    parse_env,
+    read_secrets_file,
+    setup_cleanup,
+)
 
 _EXIT_COMMAND_NOT_FOUND = 127
 _EXIT_COMMAND_NOT_EXECUTABLE = 126
@@ -100,16 +106,14 @@ def _offer_store_file(
     if not answer.lower().startswith("y"):
         return False
     try:
-        with open(file, encoding="utf-8") as f:
-            content = f.read()
+        content = read_secrets_file(file)
+    except SecretsFileError as exc:
+        console.error(f"Error: {exc}.")
+        sys.exit(1)
     except UnicodeDecodeError:
         console.error(
             f"Error: {file} is not valid UTF-8. Re-save it as UTF-8 and retry."
         )
-        sys.exit(1)
-    except OSError as exc:
-        reason = exc.strerror or str(exc)
-        console.error(f"Error: could not read {file}: {reason}.")
         sys.exit(1)
     store_content(content, app_name, password, plaintext_mode)
     return True
@@ -220,7 +224,11 @@ def _command_execution_error(command: list[str], exc: OSError) -> int:
 
 
 def _exec_file(command: list[str], secrets_content: str, file: str) -> int:
-    path = create_temp_env(secrets_content, path=file)
+    try:
+        path = create_temp_env(secrets_content, path=file)
+    except SecretsFileError as exc:
+        console.error(f"Error: {exc}.")
+        return 1
     console.cmd(f"\u2192 Running: {' '.join(command)}")
     env = _env(SECRETS_FILE=path)
     try:

@@ -71,19 +71,83 @@ class TestCreateTempEnv:
         mode = os.stat(path).st_mode & 0o777
         assert mode == 0o600
 
-    def test_skips_chmod_on_windows(self, mocker) -> None:
+    def test_skips_fchmod_on_windows(self, mocker, tmp_path) -> None:
         mocker.patch("sys.platform", "win32")
-        chmod = mocker.patch("os.chmod")
-        path = utils.create_temp_env("SECRET=x\n")
-        assert os.path.exists(path)
-        chmod.assert_not_called()
+        fchmod = mocker.patch("os.fchmod")
+        path = tmp_path / ".env"
+        utils.create_temp_env("SECRET=x\n", str(path))
+        assert path.exists()
+        fchmod.assert_not_called()
 
-    def test_calls_chmod_on_unix(self, mocker) -> None:
+    def test_forces_600_on_existing_file(self, tmp_path) -> None:
+        path = tmp_path / ".env"
+        path.write_text("OLD=1\n", encoding="utf-8")
+        os.chmod(path, 0o644)
+        utils.create_temp_env("SECRET=x\n", str(path))
+        mode = os.stat(path).st_mode & 0o777
+        assert mode == 0o600
+        assert path.read_text(encoding="utf-8") == "SECRET=x\n"
+
+    @pytest.mark.skipif(
+        sys.platform == "win32",
+        reason="symlink creation needs privileges on Windows",
+    )
+    def test_refuses_to_write_through_symlink(self, tmp_path) -> None:
+        target = tmp_path / "target"
+        target.write_text("original\n", encoding="utf-8")
+        link = tmp_path / ".env"
+        link.symlink_to(target)
+        with pytest.raises(utils.SecretsFileError, match="symlink"):
+            utils.create_temp_env("SECRET=x\n", str(link))
+        assert target.read_text(encoding="utf-8") == "original\n"
+
+    @pytest.mark.skipif(
+        sys.platform == "win32",
+        reason="symlink creation needs privileges on Windows",
+    )
+    def test_refuses_to_read_through_symlink(self, tmp_path) -> None:
+        target = tmp_path / "target"
+        target.write_text("original\n", encoding="utf-8")
+        link = tmp_path / ".env"
+        link.symlink_to(target)
+        with pytest.raises(utils.SecretsFileError, match="symlink"):
+            utils.read_secrets_file(str(link))
+
+    def test_write_error_raises(self, tmp_path) -> None:
+        path = tmp_path / "missing" / ".env"
+        with pytest.raises(utils.SecretsFileError, match="could not write"):
+            utils.create_temp_env("SECRET=x\n", str(path))
+
+    def test_read_error_raises(self, tmp_path) -> None:
+        path = tmp_path / "missing.env"
+        with pytest.raises(utils.SecretsFileError, match="could not read"):
+            utils.read_secrets_file(str(path))
+
+    def test_read_error_after_open_raises(self, tmp_path) -> None:
+        with pytest.raises(utils.SecretsFileError, match="could not read"):
+            utils.read_secrets_file(str(tmp_path))
+
+    def test_mkstemp_error_raises(self, mocker) -> None:
+        mocker.patch(
+            "tempfile.mkstemp",
+            side_effect=OSError(28, "No space left on device"),
+        )
+        with pytest.raises(utils.SecretsFileError, match="could not create"):
+            utils.create_temp_env("SECRET=x\n")
+
+    def test_fchmod_error_raises(self, mocker, tmp_path) -> None:
         mocker.patch("sys.platform", "linux")
-        chmod = mocker.patch("os.chmod")
-        mocker.patch("os.close")
-        path = utils.create_temp_env("SECRET=x\n")
-        chmod.assert_called_once_with(path, 0o600)
+        mocker.patch("os.fchmod", side_effect=OSError(5, "I/O error"))
+        with pytest.raises(utils.SecretsFileError, match="could not write"):
+            utils.create_temp_env("SECRET=x\n", str(tmp_path / ".env"))
+
+    def test_reads_content(self, tmp_path) -> None:
+        path = tmp_path / ".env"
+        path.write_text("PASSWORD=p\u00e3ssw\u00f6rd\n", encoding="utf-8")
+        assert (
+            utils.read_secrets_file(str(path))
+            == "PASSWORD=p\u00e3ssw\u00f6rd\n"
+        )
 
     def test_creates_tracked_path(self) -> None:
         utils.reset_cleanup_state()

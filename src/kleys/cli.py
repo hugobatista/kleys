@@ -61,9 +61,10 @@ Options:
                         Path used to expose secrets to the subprocess in
                         file mode (default mode). A temp file is created
                         at this path with the secrets and SECRETS_FILE
-                        env var points to it. If FILE already exists,
-                        kleys offers to import it into the keyring
-                        instead (default: .env)
+                        env var points to it. The file is written with
+                        mode 0600 and symlinks are refused. If FILE
+                        already exists, kleys offers to import it into
+                        the keyring instead (default: .env)
   --key KEY, -k KEY     Keyring entry identifier
                         (default: current folder name)
   --export, -e          Export secrets as environment variables directly
@@ -145,7 +146,8 @@ Options:
   --key KEY, -k KEY       Keyring entry identifier
                           (default: current folder name)
   --secrets-file FILE, -f FILE
-                          Path to read secrets from (default: .env)
+                          Path to read secrets from (default: .env).
+                          Symlinks are refused.
   --password PASSWORD     Encrypt secrets with a password (AES-256-GCM).
                           If PASSWORD is omitted, resolves from
                           KLEYS_PASSWORD env var or prompts.
