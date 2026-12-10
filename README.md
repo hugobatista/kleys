@@ -133,7 +133,7 @@ Both forms are accepted: `kleys [OPTIONS] COMMAND [ARGS...]` and
 
 | Option | Description |
 |--------|-------------|
-| `--secrets-file FILE`, `-f FILE` | Path used to expose secrets to the subprocess in file mode (default mode). A temp file is created at this path with the secrets and `SECRETS_FILE` env var points to it. The file is written with mode `0600` on POSIX and symlinks are refused. If FILE already exists and no keyring entry is found for the key, kleys offers to import it into the keyring (default: `.env`) |
+| `--secrets-file FILE`, `-f FILE` | Path used to expose secrets to the subprocess in file mode (default mode). A temp file is created at this path with the secrets and `SECRETS_FILE` env var points to it. On POSIX, the file is written with mode `0600`, and symlinks or non-regular files are refused; Windows does not apply these checks. If FILE already exists and no keyring entry is found for the key, kleys offers to import it into the keyring (default: `.env`) |
 | `--key KEY`, `-k KEY` | Keyring entry identifier (default: current folder name) |
 | `--export`, `-e` | Export secrets as environment variables directly to the subprocess (overrides file mode, no temp file created). The secrets content must be in valid `KEY=VALUE` format per line — the user is responsible for correct formatting. |
 | `--password PASSWORD` | Encrypt secrets with a password (AES-256-GCM). If omitted, resolves from `KLEYS_PASSWORD` env var or prompts. |
@@ -144,7 +144,7 @@ Both forms are accepted: `kleys [OPTIONS] COMMAND [ARGS...]` and
 | Option | Description |
 |--------|-------------|
 | `--key KEY`, `-k KEY` | Keyring entry identifier (default: current folder name) |
-| `--secrets-file FILE`, `-f FILE` | Path to read secrets from (default: `.env`). Symlinks are refused. kleys asks for confirmation before importing a file, and removes it after storing. If no file is found, kleys prompts for pasted input. |
+| `--secrets-file FILE`, `-f FILE` | Path to read secrets from (default: `.env`). Symlinks and non-regular files are refused on POSIX. kleys asks for confirmation before importing a file, and removes it after storing. If no file is found, kleys prompts for pasted input. |
 | `--password PASSWORD` | Encrypt secrets with a password (AES-256-GCM). If omitted, resolves from `KLEYS_PASSWORD` env var or prompts. |
 | `--unencrypted`, `-u` | Disable encryption, store secrets as plaintext (default: encryption enabled). |
 

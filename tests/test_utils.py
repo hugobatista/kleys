@@ -113,6 +113,49 @@ class TestCreateTempEnv:
         with pytest.raises(utils.SecretsFileError, match="symlink"):
             utils.read_secrets_file(str(link))
 
+    @pytest.mark.skipif(
+        sys.platform == "win32",
+        reason="/dev/null and FIFOs are POSIX-specific",
+    )
+    def test_refuses_non_regular_file_on_write(self) -> None:
+        with pytest.raises(utils.SecretsFileError, match="non-regular"):
+            utils.create_temp_env("SECRET=x\n", os.devnull)
+
+    @pytest.mark.skipif(
+        sys.platform == "win32",
+        reason="/dev/null and FIFOs are POSIX-specific",
+    )
+    def test_refuses_non_regular_file_on_read(self) -> None:
+        with pytest.raises(utils.SecretsFileError, match="non-regular"):
+            utils.read_secrets_file(os.devnull)
+
+    @pytest.mark.skipif(
+        sys.platform == "win32",
+        reason="/dev/null and FIFOs are POSIX-specific",
+    )
+    def test_refuses_fifo_on_read(self, tmp_path) -> None:
+        path = tmp_path / ".env"
+        os.mkfifo(path)
+        with pytest.raises(utils.SecretsFileError, match="non-regular"):
+            utils.read_secrets_file(str(path))
+
+    def test_fstat_error_raises(self, mocker, tmp_path) -> None:
+        path = tmp_path / ".env"
+        path.write_text("K=v\n", encoding="utf-8")
+        real_fstat = os.fstat
+        calls = 0
+
+        def flaky_fstat(fd: int) -> os.stat_result:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise OSError(5, "I/O error")
+            return real_fstat(fd)
+
+        mocker.patch("os.fstat", side_effect=flaky_fstat)
+        with pytest.raises(utils.SecretsFileError, match="could not read"):
+            utils.read_secrets_file(str(path))
+
     def test_write_error_raises(self, tmp_path) -> None:
         path = tmp_path / "missing" / ".env"
         with pytest.raises(utils.SecretsFileError, match="could not write"):
@@ -123,9 +166,30 @@ class TestCreateTempEnv:
         with pytest.raises(utils.SecretsFileError, match="could not read"):
             utils.read_secrets_file(str(path))
 
-    def test_read_error_after_open_raises(self, tmp_path) -> None:
-        with pytest.raises(utils.SecretsFileError, match="could not read"):
+    def test_refuses_directory(self, tmp_path) -> None:
+        with pytest.raises(utils.SecretsFileError, match="non-regular"):
             utils.read_secrets_file(str(tmp_path))
+
+    def test_read_error_inside_file_raises(self, mocker, tmp_path) -> None:
+        path = tmp_path / ".env"
+        path.write_text("K=v\n", encoding="utf-8")
+
+        class BadFile:
+            def __init__(self, fd: int) -> None:
+                self.fd = fd
+
+            def __enter__(self) -> BadFile:
+                return self
+
+            def __exit__(self, *exc: object) -> None:
+                os.close(self.fd)
+
+            def read(self) -> str:
+                raise OSError(5, "I/O error")
+
+        mocker.patch("os.fdopen", side_effect=lambda fd, **kw: BadFile(fd))
+        with pytest.raises(utils.SecretsFileError, match="could not read"):
+            utils.read_secrets_file(str(path))
 
     def test_mkstemp_error_raises(self, mocker) -> None:
         mocker.patch(

@@ -115,6 +115,14 @@ class TestV2Format:
         assert first[6] != second[6]
         assert first[7] != second[7]
 
+    def test_alternate_stored_parameters_round_trip(
+        self, mocker: MockerFixture
+    ) -> None:
+        mocker.patch("kleys.crypto._SCRYPT_N", 2**15)
+        payload = crypto.encrypt("K=v", "pw", _APP)
+        assert ":scrypt:32768:8:1:" in payload
+        assert crypto.decrypt(payload, "pw", _APP) == "K=v"
+
 
 class TestV1Compatibility:
     def test_marked_v1_payload_decrypts(self) -> None:

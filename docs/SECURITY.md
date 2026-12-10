@@ -161,7 +161,9 @@ sequenceDiagram
 parallel with little memory. scrypt makes each guess consume memory, which
 raises the cost of offline guessing if the keyring is copied. The parameters
 are stored in the payload and bounded before use, so the cost can be raised
-later without a new format. Password strength still dominates.
+later without a new format. Password strength still dominates. scrypt is not
+FIPS-approved; if FIPS compliance is a hard requirement, the v2 format does
+not meet it (v1 PBKDF2 remains readable, but is no longer written).
 
 **v1 (legacy):** PBKDF2-HMAC-SHA256 with 600,000 iterations and a 16-byte
 salt. The 32-byte output is split into a 16-byte HMAC key and a 16-byte
@@ -308,12 +310,20 @@ Which kleys feature protects against which threat:
 **Trade-off:** Convenience vs. brief disk exposure.
 
 - **Pros:** Works everywhere, compatible with all tools, SECRETS_FILE env var available
-- **Cons:** Temp file on disk (though auto-deleted), permission race conditions possible
+- **Cons:** Temp file on disk (though auto-deleted)
 - **Risk window:** Only while subprocess runs, but detectable in `/tmp`
+
+On POSIX, the file is created with mode `0600` from the first byte and
+symlinks are refused with `O_NOFOLLOW`; non-regular files (FIFOs, devices)
+are also refused; an existing regular file is forced to `0600` before the
+secrets are written. `O_NOFOLLOW` protects only the final path component: a
+symlinked parent directory or a hardlink is still followed. Windows has no
+`O_NOFOLLOW` and does not apply POSIX modes, so symlinks are followed there.
 
 **Best for:** Local development, tools that must read from a file path.
 
-**Avoid when:** Running on shared systems or when malware is a concern.
+**Avoid when:** Running on shared systems, from an untrusted directory, or
+when malware is a concern.
 
 ### FD Mode (`@SECRETS@`)
 
