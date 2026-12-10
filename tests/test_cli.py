@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -1186,3 +1188,29 @@ class TestMainRouting:
         )
         mock_lookup.assert_not_called()
         mock_clear.assert_not_called()
+
+
+class TestImportGraph:
+    def test_help_path_does_not_import_heavy_modules(self) -> None:
+        source = Path(__file__).resolve().parents[1] / "src"
+        code = (
+            "import sys\n"
+            "import kleys.cli\n"
+            "heavy = [\n"
+            "    name\n"
+            "    for name in ('typer', 'cryptography', 'keyring')\n"
+            "    if name in sys.modules\n"
+            "]\n"
+            "if heavy:\n"
+            "    raise SystemExit('imported: ' + ', '.join(heavy))\n"
+        )
+        env = os.environ.copy()
+        env["PYTHONPATH"] = str(source)
+        proc = subprocess.Popen(
+            [sys.executable, "-c", code],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        _, err = proc.communicate()
+        assert proc.returncode == 0, err.decode()

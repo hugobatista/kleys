@@ -2,8 +2,6 @@ import os
 import sys
 from typing import cast
 
-import typer
-
 from kleys.console import error
 
 
@@ -15,6 +13,8 @@ def resolve_encrypt_password(explicit: str | None) -> str | None:
         return env_pw
     if not sys.stdin.isatty():
         return None
+    import typer
+
     while True:
         pw = cast(
             str, typer.prompt("Enter encryption password", hide_input=True)
@@ -39,6 +39,8 @@ def resolve_decrypt_password(explicit: str | None) -> str | None:
         return env_pw
     if not sys.stdin.isatty():
         return None
+    import typer
+
     pw = cast(str, typer.prompt("Enter decryption password", hide_input=True))
     typer.echo("")
     if not pw:

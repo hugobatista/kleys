@@ -5,8 +5,6 @@ import threading
 from pathlib import Path
 from typing import NoReturn
 
-import typer
-
 from kleys import console, crypto
 from kleys import keyring_ as kr
 from kleys.keyring_ import (
@@ -95,6 +93,8 @@ def _offer_store_file(
     file: str, app_name: str, password: str | None, plaintext_mode: bool
 ) -> bool:
     console.info(f"\u2139 Found existing local file: {file}")
+    import typer
+
     try:
         answer = typer.prompt(
             f"Store this file in the keyring for key='{app_name}'? (y/n)"
@@ -184,6 +184,8 @@ def _interactive_prompt_and_store(
 
 
 def _warn_overwrite(file: str) -> None:
+    import typer
+
     console.warn(
         f"The existing '{file}' will be overwritten by the secrets temp file."
     )

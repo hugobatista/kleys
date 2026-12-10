@@ -5,9 +5,6 @@ import sys
 from dataclasses import dataclass
 from typing import Literal
 
-import keyring as _keyring
-import keyring.errors
-
 from kleys import console
 
 _SERVICE_PREFIX = "kleys:"
@@ -163,8 +160,10 @@ def _warn_if_file_backend() -> None:
     global _file_backend_warned
     if _file_backend_warned:
         return
+    import keyring
+
     try:
-        backend = _keyring.get_keyring()
+        backend = keyring.get_keyring()
     except Exception:
         return
     leaves = _leaf_backends(backend)
@@ -185,8 +184,10 @@ def diagnose() -> KeyringDiagnosis:
     secretstorage_installed = _module_available("secretstorage")
     keyrings_alt_installed = _module_available("keyrings.alt")
     secret_service = _secret_service_state()
+    import keyring
+
     try:
-        backend = _keyring.get_keyring()
+        backend = keyring.get_keyring()
     except Exception as exc:
         return KeyringDiagnosis(
             backend_name=f"<error: {exc}>",
@@ -216,24 +217,31 @@ def diagnose() -> KeyringDiagnosis:
 
 def store(app_name: str, secret: str) -> None:
     _warn_if_file_backend()
+    import keyring
+
     try:
-        _keyring.set_password(f"{_SERVICE_PREFIX}{app_name}", _USERNAME, secret)
+        keyring.set_password(f"{_SERVICE_PREFIX}{app_name}", _USERNAME, secret)
     except Exception as exc:
         raise _unavailable_error() from exc
 
 
 def lookup(app_name: str) -> str | None:
     _warn_if_file_backend()
+    import keyring
+
     try:
-        return _keyring.get_password(f"{_SERVICE_PREFIX}{app_name}", _USERNAME)
+        return keyring.get_password(f"{_SERVICE_PREFIX}{app_name}", _USERNAME)
     except Exception as exc:
         raise _unavailable_error() from exc
 
 
 def delete(app_name: str) -> bool:
     _warn_if_file_backend()
+    import keyring
+    import keyring.errors
+
     try:
-        _keyring.delete_password(f"{_SERVICE_PREFIX}{app_name}", _USERNAME)
+        keyring.delete_password(f"{_SERVICE_PREFIX}{app_name}", _USERNAME)
         return True
     except keyring.errors.PasswordDeleteError:
         return False

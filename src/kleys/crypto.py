@@ -19,12 +19,6 @@ import hashlib
 import os
 from typing import Literal
 
-from cryptography.exceptions import InvalidTag
-from cryptography.fernet import Fernet, InvalidToken
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
-
 SALT_LENGTH = 16
 NONCE_LENGTH = 12
 KEY_LENGTH = 32
@@ -46,6 +40,9 @@ PayloadVersion = Literal["v1", "v2", "unknown", "plaintext"]
 
 
 def _derive_v1_key(password: str, salt: bytes) -> bytes:
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+
     kdf = PBKDF2HMAC(
         algorithm=hashes.SHA256(),
         length=KEY_LENGTH,
@@ -89,6 +86,8 @@ def _b64decode(value: str) -> bytes:
 
 
 def encrypt(plaintext: str, password: str, app_name: str) -> str:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
     salt = os.urandom(SALT_LENGTH)
     nonce = os.urandom(NONCE_LENGTH)
     key = _derive_scrypt_key(password, salt, _SCRYPT_N, _SCRYPT_R, _SCRYPT_P)
@@ -125,6 +124,8 @@ def needs_migration(payload: str) -> bool:
 
 # Legacy v1 (Fernet) support; remove after the documented deprecation window.
 def _decrypt_v1(payload: str, password: str) -> str:
+    from cryptography.fernet import Fernet
+
     salt_b64, token = payload.split(":", 1)
     salt = _b64decode(salt_b64)
     key = _derive_v1_key(password, salt)
@@ -133,6 +134,8 @@ def _decrypt_v1(payload: str, password: str) -> str:
 
 
 def _decrypt_v2(payload: str, password: str, app_name: str | None) -> str:
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
     if app_name is None:
         raise ValueError("app name required for v2")
     (
@@ -162,6 +165,9 @@ def _decrypt_v2(payload: str, password: str, app_name: str | None) -> str:
 def decrypt(
     payload: str, password: str, app_name: str | None = None
 ) -> str | None:
+    from cryptography.exceptions import InvalidTag
+    from cryptography.fernet import InvalidToken
+
     try:
         version = payload_version(payload)
         if version == "v2":
