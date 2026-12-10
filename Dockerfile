@@ -39,6 +39,24 @@ RUN pip install --no-cache --require-hashes -r ./requirements.txt \
 COPY --chown=${UID}:${GID} --from=builder /tmp/dist/*.whl /tmp/
 RUN pip install --no-cache /tmp/*.whl && rm /tmp/*.whl
 
+# Fail the build if pip stops compiling bytecode: the app user cannot
+# write to site-packages and PYTHONDONTWRITEBYTECODE is set at runtime.
+RUN python - <<'PY'
+import importlib.util
+import os
+
+missing = []
+for name in ("kleys", "keyring", "typer"):
+    spec = importlib.util.find_spec(name)
+    if spec is None or spec.origin is None:
+        raise SystemExit(f"cannot locate module: {name}")
+    pyc = importlib.util.cache_from_source(spec.origin)
+    if not os.path.exists(pyc):
+        missing.append(pyc)
+if missing:
+    raise SystemExit(f"missing bytecode: {missing}")
+PY
+
 USER ${APP_USER}
 
 HEALTHCHECK --interval=300s --timeout=10s --start-period=5s --retries=3 \
