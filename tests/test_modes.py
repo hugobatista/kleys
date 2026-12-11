@@ -963,6 +963,59 @@ class TestDispatch:
         subprocess.run.assert_not_called()
         assert file.read_text(encoding="utf-8") == "LOCAL=used\n"
 
+    def test_force_warning_names_deletion(
+        self,
+        mocker: MockerFixture,
+        tmp_path: Path,
+        mock_non_tty: None,
+        capsys,
+    ) -> None:
+        file = tmp_path / ".env"
+        file.write_text("LOCAL=used\n")
+        mocker.patch(
+            "kleys.modes.kr.lookup", return_value="kleys-enc:v2:encrypted"
+        )
+        mocker.patch("kleys.modes.resolve_decrypt_password", return_value="pw")
+        mocker.patch("kleys.modes.crypto.decrypt", return_value="KEY=from_key")
+        mocker.patch("kleys.utils.setup_cleanup")
+        import subprocess
+
+        subprocess.run.reset_mock()
+        with pytest.raises(SystemExit):
+            modes.dispatch(
+                command=["tool"],
+                file=str(file),
+                app_name="testapp",
+                source_mode=False,
+                password=None,
+                plaintext_mode=False,
+                force=True,
+            )
+        assert "deleted when the command exits" in capsys.readouterr().err
+
+    def test_prompt_names_deletion(
+        self,
+        mocker: MockerFixture,
+        tmp_path: Path,
+        mock_is_tty: None,
+        capsys,
+    ) -> None:
+        file = tmp_path / ".env"
+        file.write_text("LOCAL=used\n")
+        mocker.patch("typer.confirm", return_value=False)
+        mocker.patch("kleys.modes.kr.lookup", return_value="plaintext")
+        mocker.patch("kleys.utils.setup_cleanup")
+        with pytest.raises(SystemExit):
+            modes.dispatch(
+                command=["tool"],
+                file=str(file),
+                app_name="testapp",
+                source_mode=False,
+                password=None,
+                plaintext_mode=False,
+            )
+        assert "deleted when the command exits" in capsys.readouterr().err
+
     def test_force_overwrites_without_confirm(
         self,
         mocker: MockerFixture,

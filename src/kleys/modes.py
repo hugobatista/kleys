@@ -194,7 +194,8 @@ def _warn_overwrite(file: str, ask: bool = True) -> None:
     import typer
 
     console.warn(
-        f"The existing '{file}' will be overwritten by the secrets temp file."
+        f"The existing '{file}' will be overwritten with the secrets and"
+        " deleted when the command exits."
     )
     if not ask:
         return
