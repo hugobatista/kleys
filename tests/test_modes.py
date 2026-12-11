@@ -523,10 +523,12 @@ class TestExecFile:
 class TestEnv:
     def test_strips_secret_vars(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("KLEYS_PASSWORD", "pw")
+        monkeypatch.setenv("KLEYS_SCRYPT_N", "16384")
         monkeypatch.setenv("KEYRING_PROPERTY_APPID", "kleys")
         monkeypatch.setenv("KEEP_ME", "value")
         env = modes._env()
         assert "KLEYS_PASSWORD" not in env
+        assert "KLEYS_SCRYPT_N" not in env
         assert "KEYRING_PROPERTY_APPID" not in env
         assert env["KEEP_ME"] == "value"
 
