@@ -42,6 +42,10 @@ _AAD_PREFIX = "kleys:v2:"
 PayloadVersion = Literal["v1", "v2", "unknown", "plaintext"]
 
 
+class KdfError(RuntimeError):
+    """Raised when key derivation fails for resource reasons."""
+
+
 def _derive_v1_key(password: str, salt: bytes) -> bytes:
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
@@ -189,7 +193,13 @@ def _decrypt_v2(payload: str, password: str, app_name: str | None) -> str:
     ciphertext = _b64decode(ciphertext_b64)
     if len(salt) != SALT_LENGTH or len(nonce) != NONCE_LENGTH:
         raise ValueError("invalid salt or nonce length")
-    key = _derive_scrypt_key(password, salt, n, r, p)
+    try:
+        key = _derive_scrypt_key(password, salt, n, r, p)
+    except (MemoryError, ValueError) as exc:
+        raise KdfError(
+            "not enough memory to derive the key."
+            " Lower KLEYS_SCRYPT_N and retry."
+        ) from exc
     return (
         AESGCM(key).decrypt(nonce, ciphertext, _aad(app_name)).decode("utf-8")
     )
@@ -198,6 +208,11 @@ def _decrypt_v2(payload: str, password: str, app_name: str | None) -> str:
 def decrypt(
     payload: str, password: str, app_name: str | None = None
 ) -> str | None:
+    """Decrypt a payload.
+
+    Returns None for a wrong password or malformed payload. Raises
+    KdfError when key derivation fails for resource reasons.
+    """
     from cryptography.exceptions import InvalidTag
     from cryptography.fernet import InvalidToken
 
@@ -209,5 +224,10 @@ def decrypt(
             return None
         # v1 and unmarked legacy payloads both use the Fernet format.
         return _decrypt_v1(payload.removeprefix(_V1_MARKER), password)
-    except (ValueError, InvalidToken, InvalidTag, MemoryError):
+    except MemoryError as exc:
+        raise KdfError(
+            "not enough memory to decrypt the payload."
+            " Lower KLEYS_SCRYPT_N if this is a v2 entry."
+        ) from exc
+    except (ValueError, InvalidToken, InvalidTag):
         return None

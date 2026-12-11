@@ -319,6 +319,24 @@ class TestTryLoadFromKeyring:
         with pytest.raises(SystemExit):
             modes._try_load_from_keyring("myapp", None, False)
 
+    def test_kdf_error_exits_with_hint(self, mocker: MockerFixture) -> None:
+        mocker.patch(
+            "kleys.modes.kr.lookup",
+            return_value="kleys-enc:v2:scrypt:131072:8:1:x:y:z",
+        )
+        mocker.patch("kleys.modes.resolve_decrypt_password", return_value="pw")
+        mocker.patch(
+            "kleys.modes.crypto.decrypt",
+            side_effect=modes.crypto.KdfError(
+                "not enough memory. Lower KLEYS_SCRYPT_N and retry."
+            ),
+        )
+        mock_error = mocker.patch("kleys.modes.console.error")
+        with pytest.raises(SystemExit) as exc:
+            modes._try_load_from_keyring("myapp", None, False)
+        assert exc.value.code == 1
+        assert "KLEYS_SCRYPT_N" in mock_error.call_args[0][0]
+
     def test_plaintext_found_returns(self, mocker: MockerFixture) -> None:
         mocker.patch("kleys.modes.kr.lookup", return_value="plain-content")
         result = modes._try_load_from_keyring("myapp", None, False)

@@ -130,6 +130,9 @@ Options:
                           Failure kinds: NO_SECRETS, NO_PASSWORD,
                           DECRYPT_FAILED, UNSUPPORTED_VERSION,
                           BACKEND_UNAVAILABLE, INTERNAL_ERROR.
+                          DECRYPT_FAILED also covers key-derivation
+                          memory failures; the message names
+                          KLEYS_SCRYPT_N.
                           The stored content is parsed as KEY=VALUE lines;
                           blank lines, # comments and lines without '=' are
                           skipped. Content not in KEY=VALUE format yields
@@ -418,7 +421,14 @@ def _lookup_and_emit(
                 " KLEYS_PASSWORD."
             )
             sys.exit(1)
-        secrets = crypto.decrypt(payload, decrypt_password, app_name)
+        try:
+            secrets = crypto.decrypt(payload, decrypt_password, app_name)
+        except crypto.KdfError as exc:
+            if json_mode:
+                _emit_lookup_json_error("DECRYPT_FAILED", str(exc))
+                sys.exit(1)
+            error(f"Error: {exc}")
+            sys.exit(1)
         if secrets is None:
             if json_mode:
                 _emit_lookup_json_error(

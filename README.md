@@ -508,7 +508,7 @@ See [Security Architecture](docs/SECURITY.md#payload-versions) for the full algo
 
 **Key derivation:** v2 uses scrypt (`n=2^17`, `r=8`, `p=1`) with a random 16-byte salt for each encryption operation. The 32-byte output is used directly as the AES-256 key; every write uses a fresh 96-bit nonce and AAD `kleys:v2:<key>`. The scrypt parameters are stored in the payload and validated before use, so the cost can be raised later. v1 entries still use PBKDF2-HMAC-SHA256 with 600,000 iterations.
 
-**KDF cost:** new v2 writes use `n=2^17` (~128 MiB, ~0.4 s). Set `KLEYS_SCRYPT_N` to a lower power of two between `2^14` and `2^17` on memory-constrained hosts. It only affects new writes; reading an entry uses the cost stored in its payload, so an entry written at `2^17` still needs ~128 MiB to decrypt.
+**KDF cost:** new v2 writes use `n=2^17` (~128 MiB, ~0.4 s). Set `KLEYS_SCRYPT_N` to a lower power of two between `2^14` and `2^17` on memory-constrained hosts. It only affects new writes; reading an entry uses the cost stored in its payload, so an entry written at `2^17` still needs ~128 MiB to decrypt. If decryption cannot allocate that memory, kleys reports the key-derivation failure explicitly and suggests `KLEYS_SCRYPT_N` instead of reporting a wrong password.
 
 **CI/CD note:** If you run `kleys` in automation without a password, you must add `--unencrypted` or set `KLEYS_PASSWORD`:
 ```bash

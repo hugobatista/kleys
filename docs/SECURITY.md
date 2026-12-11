@@ -171,7 +171,9 @@ not meet it (v1 PBKDF2 remains readable, but is no longer written).
 payload stores its own cost, and decryption uses that stored value. An entry
 written at `2**17` still needs ~128 MiB to decrypt, even when the override is
 set lower; write the entry in the constrained environment (or re-store it
-there) if it must be read there.
+there) if it must be read there. If decryption cannot allocate the required
+memory, kleys reports the key-derivation failure explicitly and suggests
+lowering `KLEYS_SCRYPT_N` instead of reporting a wrong password.
 
 **v1 (legacy):** PBKDF2-HMAC-SHA256 with 600,000 iterations and a 16-byte
 salt. The 32-byte output is split into a 16-byte HMAC key and a 16-byte

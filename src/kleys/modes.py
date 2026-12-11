@@ -195,7 +195,11 @@ def _try_load_from_keyring(
                 " KLEYS_PASSWORD."
             )
             sys.exit(1)
-        decrypted = crypto.decrypt(payload, pw, app_name)
+        try:
+            decrypted = crypto.decrypt(payload, pw, app_name)
+        except crypto.KdfError as exc:
+            console.error(f"Error: {exc}")
+            sys.exit(1)
         if decrypted is None:
             console.error(
                 "Error: Decryption failed. Wrong password or corrupted data."

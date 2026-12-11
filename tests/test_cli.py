@@ -421,6 +421,54 @@ class TestHandleLookup:
         mock_error.assert_called_once()
         assert "decrypt" in mock_error.call_args[0][0].lower()
 
+    def test_kdf_error_exits_with_hint(self, mocker: MockerFixture) -> None:
+        mocker.patch(
+            "kleys.keyring_.lookup",
+            return_value="kleys-enc:v2:scrypt:131072:8:1:x:y:z",
+        )
+        mocker.patch(
+            "kleys.cli.resolve_decrypt_password", return_value="thepassword"
+        )
+        mocker.patch(
+            "kleys.crypto.decrypt",
+            side_effect=cli.crypto.KdfError(
+                "not enough memory. Lower KLEYS_SCRYPT_N and retry."
+            ),
+        )
+        mock_error = mocker.patch("kleys.cli.error")
+
+        with pytest.raises(SystemExit):
+            cli._handle_lookup(["--key", "myapp"])
+
+        assert "KLEYS_SCRYPT_N" in mock_error.call_args[0][0]
+
+    def test_json_kdf_error_exits(
+        self,
+        mocker: MockerFixture,
+        capsys,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.delenv("KLEYS_PASSWORD", raising=False)
+        mocker.patch(
+            "kleys.keyring_.lookup",
+            return_value="kleys-enc:v2:scrypt:131072:8:1:x:y:z",
+        )
+        mocker.patch(
+            "kleys.crypto.decrypt",
+            side_effect=cli.crypto.KdfError(
+                "not enough memory. Lower KLEYS_SCRYPT_N and retry."
+            ),
+        )
+
+        with pytest.raises(SystemExit) as exc:
+            cli._handle_lookup(["--key", "myapp", "--json", "--password", "pw"])
+
+        assert exc.value.code == 1
+        out = capsys.readouterr().out
+        payload = json.loads(out)
+        assert payload["error"]["kind"] == "DECRYPT_FAILED"
+        assert "KLEYS_SCRYPT_N" in payload["error"]["message"]
+
     def test_unknown_version_exits_with_specific_error(
         self, mocker: MockerFixture
     ) -> None:

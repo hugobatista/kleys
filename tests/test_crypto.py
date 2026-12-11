@@ -272,13 +272,33 @@ class TestDecryptErrors:
         parts[7] = base64.b64encode(b"x" * 11).decode("ascii")
         assert crypto.decrypt(":".join(parts), "pw", _APP) is None
 
-    def test_memory_error_returns_none(self, mocker: MockerFixture) -> None:
+    def test_memory_error_raises_kdf_error(self, mocker: MockerFixture) -> None:
         payload = self._payload()
         mocker.patch(
             "kleys.crypto._derive_scrypt_key",
             side_effect=MemoryError,
         )
-        assert crypto.decrypt(payload, "pw", _APP) is None
+        with pytest.raises(crypto.KdfError, match="KLEYS_SCRYPT_N"):
+            crypto.decrypt(payload, "pw", _APP)
+
+    def test_kdf_value_error_raises_kdf_error(
+        self, mocker: MockerFixture
+    ) -> None:
+        payload = self._payload()
+        mocker.patch(
+            "kleys.crypto._derive_scrypt_key",
+            side_effect=ValueError("bad params"),
+        )
+        with pytest.raises(crypto.KdfError, match="KLEYS_SCRYPT_N"):
+            crypto.decrypt(payload, "pw", _APP)
+
+    def test_memory_error_outside_kdf_raises_kdf_error(
+        self, mocker: MockerFixture
+    ) -> None:
+        payload = self._payload()
+        mocker.patch("kleys.crypto._decrypt_v2", side_effect=MemoryError)
+        with pytest.raises(crypto.KdfError, match="not enough memory"):
+            crypto.decrypt(payload, "pw", _APP)
 
     def test_tampered_v2_salt_returns_none(self) -> None:
         assert crypto.decrypt(self._tampered_field(6), "pw", _APP) is None
