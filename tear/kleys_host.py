@@ -1293,6 +1293,7 @@ class Host:
         env = dict(os.environ)
         for name in (
             "KLEYS_PASSWORD",
+            "KLEYS_SCRYPT_N",
             "KEYRING_PROPERTY_APPID",
             "PYTHON_KEYRING_BACKEND",
             "TEAR_CHANNEL_FDS",
@@ -1305,6 +1306,7 @@ class Host:
         env["PYTHON_KEYRING_BACKEND"] = "keyrings.alt.file.PlaintextKeyring"
         env["XDG_DATA_HOME"] = str(self.dir / "xdg")
         env["KLEYS_PASSWORD"] = PASSWORD
+        env["KLEYS_SCRYPT_N"] = "16384"
         return env
 
     def _result(self, done: subprocess.CompletedProcess[str]) -> dict[str, Any]:

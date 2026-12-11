@@ -24,6 +24,19 @@ def reset_keyring_warning() -> Generator[None, None, None]:
     yield
 
 
+@pytest.fixture(autouse=True)
+def default_tty(mocker: MockerFixture) -> None:
+    mocker.patch.object(sys.stdin, "isatty", return_value=True)
+
+
+@pytest.fixture(autouse=True)
+def fast_scrypt(monkeypatch: pytest.MonkeyPatch) -> None:
+    from kleys import crypto
+
+    monkeypatch.delenv("KLEYS_SCRYPT_N", raising=False)
+    monkeypatch.setattr(crypto, "_SCRYPT_N", 2**14)
+
+
 class _FakePasswordDeleteError(Exception):
     pass
 

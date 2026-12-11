@@ -8,10 +8,11 @@ v1 (legacy): kleys-enc:v1:<salt_b64>:<fernet_token>
 
 v2 (current):
     kleys-enc:v2:scrypt:<n>:<r>:<p>:<salt_b64>:<nonce_b64>:<ciphertext>
-    scrypt with the stored parameters (new writes use n=2**14, r=8, p=1)
+    scrypt with the stored parameters (new writes use n=2**17, r=8, p=1)
     derives a 32-byte AES-256-GCM key. Every write uses a fresh 12-byte
     nonce. The associated data ``kleys:v2:<app_name>`` binds the payload
-    to one keyring entry. Parameters are validated before use.
+    to one keyring entry. Parameters are validated before use. New writes
+    can lower the cost with ``KLEYS_SCRYPT_N`` in constrained environments.
 """
 
 import base64
@@ -28,7 +29,9 @@ _V2_MARKER = f"{_PREFIX}v2:"
 # Frozen per payload version so changing a default cannot break old entries.
 _V1_ITERATIONS = 600_000
 _SCRYPT_ALGORITHM = "scrypt"
-_SCRYPT_N = 2**14
+DEFAULT_SCRYPT_N = 2**17
+_SCRYPT_N = DEFAULT_SCRYPT_N
+_ENV_SCRYPT_N = "KLEYS_SCRYPT_N"
 _SCRYPT_R = 8
 _SCRYPT_P = 1
 _MIN_SCRYPT_N = 2**14
@@ -77,6 +80,22 @@ def _validate_scrypt_params(n: int, r: int, p: int) -> None:
         raise ValueError("scrypt p out of range")
 
 
+def scrypt_write_n() -> int:
+    raw = os.environ.get(_ENV_SCRYPT_N)
+    if raw is None:
+        return _SCRYPT_N
+    try:
+        n = int(raw, 10)
+    except ValueError:
+        raise ValueError(f"{_ENV_SCRYPT_N} must be an integer") from None
+    if n < _MIN_SCRYPT_N or n > _MAX_SCRYPT_N or n & (n - 1):
+        raise ValueError(
+            f"{_ENV_SCRYPT_N} must be a power of two between "
+            f"{_MIN_SCRYPT_N} and {_MAX_SCRYPT_N}"
+        )
+    return n
+
+
 def _aad(app_name: str) -> bytes:
     return f"{_AAD_PREFIX}{app_name}".encode()
 
@@ -90,7 +109,8 @@ def encrypt(plaintext: str, password: str, app_name: str) -> str:
 
     salt = os.urandom(SALT_LENGTH)
     nonce = os.urandom(NONCE_LENGTH)
-    key = _derive_scrypt_key(password, salt, _SCRYPT_N, _SCRYPT_R, _SCRYPT_P)
+    n = scrypt_write_n()
+    key = _derive_scrypt_key(password, salt, n, _SCRYPT_R, _SCRYPT_P)
     ciphertext = AESGCM(key).encrypt(
         nonce, plaintext.encode("utf-8"), _aad(app_name)
     )
@@ -99,7 +119,7 @@ def encrypt(plaintext: str, password: str, app_name: str) -> str:
     ciphertext_b64 = base64.b64encode(ciphertext).decode("ascii")
     return (
         f"{_V2_MARKER}{_SCRYPT_ALGORITHM}"
-        f":{_SCRYPT_N}:{_SCRYPT_R}:{_SCRYPT_P}"
+        f":{n}:{_SCRYPT_R}:{_SCRYPT_P}"
         f":{salt_b64}:{nonce_b64}:{ciphertext_b64}"
     )
 

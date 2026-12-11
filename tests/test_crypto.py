@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 
+import pytest
 from pytest_mock import MockerFixture
 
 from kleys import crypto
@@ -287,3 +288,51 @@ class TestDecryptErrors:
 
     def test_tampered_v2_ciphertext_returns_none(self) -> None:
         assert crypto.decrypt(self._tampered_field(8), "pw", _APP) is None
+
+
+class TestScryptWriteN:
+    def test_default_is_2_17(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(crypto, "_SCRYPT_N", crypto.DEFAULT_SCRYPT_N)
+        assert crypto.DEFAULT_SCRYPT_N == 2**17
+        assert crypto.scrypt_write_n() == 2**17
+
+    def test_env_override(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("KLEYS_SCRYPT_N", "32768")
+        assert crypto.scrypt_write_n() == 32768
+
+    def test_env_invalid_integer(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("KLEYS_SCRYPT_N", "abc")
+        with pytest.raises(ValueError, match="must be an integer"):
+            crypto.scrypt_write_n()
+
+    def test_env_below_minimum(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("KLEYS_SCRYPT_N", "1024")
+        with pytest.raises(ValueError, match="power of two"):
+            crypto.scrypt_write_n()
+
+    def test_env_above_maximum(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("KLEYS_SCRYPT_N", str(2**18))
+        with pytest.raises(ValueError, match="power of two"):
+            crypto.scrypt_write_n()
+
+    def test_env_not_power_of_two(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("KLEYS_SCRYPT_N", "16385")
+        with pytest.raises(ValueError, match="power of two"):
+            crypto.scrypt_write_n()
+
+    def test_encrypt_uses_override(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("KLEYS_SCRYPT_N", "32768")
+        payload = crypto.encrypt("K=v", "pw", _APP)
+        assert ":scrypt:32768:8:1:" in payload
+        assert crypto.decrypt(payload, "pw", _APP) == "K=v"
+
+    def test_encrypt_invalid_override(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("KLEYS_SCRYPT_N", "abc")
+        with pytest.raises(ValueError, match="must be an integer"):
+            crypto.encrypt("K=v", "pw", _APP)
