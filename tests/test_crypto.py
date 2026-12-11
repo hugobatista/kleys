@@ -15,6 +15,15 @@ _V1_PAYLOAD = (
 _V1_PASSWORD = "legacy-password"
 _V1_PLAINTEXT = "API_KEY=legacy-value\n"
 
+# Written by kleys v0.1.0, which had no envelope marker:
+#   git show v0.1.0:src/kleys/crypto.py
+#   encrypt("API_KEY=legacy-value\n", "legacy-password")
+_UNMARKED_V1 = (
+    "oA/Azn/E4yaha/d3vcG22w==:"
+    "gAAAAABrG5tRtLBY-GQUv_8lFoKNoD-HICso5IU4WkXy24MUcLqsaDwnes3S4zaPo"
+    "Yq_81Ue_k7eEpEyYO1_jpWH0vDlVxfVilslMU3RvxeQoFuNAIVQkSI="
+)
+
 _APP = "myapp"
 
 
@@ -90,6 +99,24 @@ class TestPayloadVersion:
         assert crypto.payload_version("KEY=value") == "plaintext"
         assert crypto.is_encrypted("KEY=value") is False
         assert crypto.needs_migration("KEY=value") is False
+
+    def test_unmarked_v1_is_encrypted_and_needs_migration(self) -> None:
+        assert crypto.payload_version(_UNMARKED_V1) == "v1"
+        assert crypto.is_encrypted(_UNMARKED_V1) is True
+        assert crypto.needs_migration(_UNMARKED_V1) is True
+
+    def test_unmarked_v1_decrypts(self) -> None:
+        assert crypto.decrypt(_UNMARKED_V1, _V1_PASSWORD, _APP) == _V1_PLAINTEXT
+        assert crypto.decrypt(_UNMARKED_V1, "wrong", _APP) is None
+
+    def test_plaintext_with_colon_is_not_encrypted(self) -> None:
+        payload = "URL=https://example.com:8443/path"
+        assert crypto.payload_version(payload) == "plaintext"
+        assert crypto.is_encrypted(payload) is False
+
+    def test_unmarked_lookalike_with_short_salt_is_plaintext(self) -> None:
+        assert crypto.payload_version("abc:gAAAAABtoken") == "plaintext"
+        assert crypto.is_encrypted("abc:gAAAAABtoken") is False
 
 
 class TestV2Format:

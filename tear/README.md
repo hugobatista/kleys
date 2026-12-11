@@ -90,16 +90,9 @@ re-implements `parse_env` or the payload format.
 - `TEAR_MODEL_SKIP=name[,name…]` drops actions from the tape, and
   `TEAR_MODEL_ONLY=name[,name…]` keeps just those. It also understands
   `legacy_unmarked`, which skips the v0.1.0 entry and its boot check.
-- The model encodes the target contract of #29, #30, #31 and #32, so it
-  fails on `store_over`, `store_stdin_over`, `store_file`,
-  `store_file_force`, `run_in_repo` and `run_in_repo_force` until those
-  issues are fixed. Until then, run with
-
-  ```sh
-  TEAR_MODEL_SKIP=legacy_unmarked,store_over,store_stdin_over,store_file,store_file_force,run_in_repo,run_in_repo_force
-  ```
-
-  `legacy_unmarked` is the separate v0.1.x payload bug, #33.
+- The model passes without skips. `legacy_unmarked` remains as an
+  optional scenario toggle: it starts the trial without the v0.1.x
+  entry and its boot check.
 - Not part of `hatch run validate`: tear is not a project dependency, and
   this model is too slow (one real subprocess per action) for CI.
 - The keyring is `keyrings.alt.file.PlaintextKeyring` under a per-trial

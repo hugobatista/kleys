@@ -104,6 +104,17 @@ def encrypt(plaintext: str, password: str, app_name: str) -> str:
     )
 
 
+def _is_unmarked_v1(payload: str) -> bool:
+    """Whether ``payload`` is the v0.1.x form: ``salt_b64:fernet_token``."""
+    salt_b64, sep, token = payload.partition(":")
+    if not sep or not token.startswith("gAAAA"):
+        return False
+    try:
+        return len(_b64decode(salt_b64)) == SALT_LENGTH
+    except ValueError:
+        return False
+
+
 def payload_version(payload: str) -> PayloadVersion:
     if payload.startswith(_V2_MARKER):
         return "v2"
@@ -111,6 +122,8 @@ def payload_version(payload: str) -> PayloadVersion:
         return "v1"
     if payload.startswith(_PREFIX):
         return "unknown"
+    if _is_unmarked_v1(payload):
+        return "v1"
     return "plaintext"
 
 

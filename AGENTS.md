@@ -40,7 +40,7 @@ Four subcommands:
 
 Keyring entries use service `kleys:{app}`, username `secrets`. Encrypted payloads
 use the versioned `kleys-enc:` envelope (v2 AES-256-GCM with scrypt and
-AAD, legacy v1 Fernet;
+AAD, legacy v1 Fernet including the unmarked v0.1.x form;
 v1/v2 are payload format versions, not package versions);
 `crypto.is_encrypted()` detects it and v1 entries are upgraded on `run`. On Linux, the
 `application` attribute is set to `kleys` via `KEYRING_PROPERTY_APPID`. When running a

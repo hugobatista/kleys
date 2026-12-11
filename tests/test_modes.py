@@ -162,7 +162,30 @@ class TestOfferStoreFile:
             modes._offer_store_file(str(file), "myapp", None, False)
 
 
+_UNMARKED_V1 = (
+    "oA/Azn/E4yaha/d3vcG22w==:"
+    "gAAAAABrG5tRtLBY-GQUv_8lFoKNoD-HICso5IU4WkXy24MUcLqsaDwnes3S4zaPo"
+    "Yq_81Ue_k7eEpEyYO1_jpWH0vDlVxfVilslMU3RvxeQoFuNAIVQkSI="
+)
+
+
 class TestTryLoadFromKeyring:
+    def test_unmarked_v1_decrypts_and_migrates(
+        self, mocker: MockerFixture
+    ) -> None:
+        mocker.patch("kleys.modes.kr.lookup", return_value=_UNMARKED_V1)
+        mocker.patch(
+            "kleys.modes.resolve_decrypt_password",
+            return_value="legacy-password",
+        )
+        store = mocker.patch("kleys.modes.kr.store")
+
+        result = modes._try_load_from_keyring("myapp", None, False)
+
+        assert result == "API_KEY=legacy-value\n"
+        payload = store.call_args[0][1]
+        assert payload.startswith("kleys-enc:v2:")
+
     def test_encrypted_found_decrypts_and_returns(
         self, mocker: MockerFixture
     ) -> None:

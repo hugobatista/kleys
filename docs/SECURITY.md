@@ -126,7 +126,7 @@ versions.
 
 | | v1 (legacy) | v2 (current) |
 |---|---|---|
-| Marker | `kleys-enc:v1:` | `kleys-enc:v2:` |
+| Marker | `kleys-enc:v1:` (v0.1.x wrote no marker; it is read as v1) | `kleys-enc:v2:` |
 | Cipher | Fernet: AES-128-CBC + HMAC-SHA256 | AES-256-GCM |
 | KDF | PBKDF2-HMAC-SHA256, 600K iterations | scrypt `n=2**14`, `r=8`, `p=1` |
 | Key use | PBKDF2 32 B, split into 16 B HMAC + 16 B AES | scrypt 32 B used directly as the AES-256 key |
