@@ -2,6 +2,7 @@ import importlib
 import importlib.util
 import os
 import sys
+import threading
 from dataclasses import dataclass
 from typing import Literal
 
@@ -18,6 +19,7 @@ SecretServiceState = Literal[
 ]
 
 _file_backend_warned = False
+_SECRET_SERVICE_TIMEOUT = 2.0
 
 
 class KeyringUnavailableError(RuntimeError):
@@ -47,7 +49,7 @@ def _module_available(name: str) -> bool:
         return False
 
 
-def _secret_service_state() -> SecretServiceState:
+def _probe_secret_service() -> SecretServiceState:
     if sys.platform != "linux":
         return "unsupported"
     if not _module_available("secretstorage"):
@@ -59,6 +61,20 @@ def _secret_service_state() -> SecretServiceState:
     except Exception:
         return "unavailable"
     return "available" if available else "unavailable"
+
+
+def _secret_service_state(
+    timeout: float = _SECRET_SERVICE_TIMEOUT,
+) -> SecretServiceState:
+    result: list[SecretServiceState] = []
+
+    def probe() -> None:
+        result.append(_probe_secret_service())
+
+    thread = threading.Thread(target=probe, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    return result[0] if result else "unavailable"
 
 
 def keyring_install_hint() -> str:

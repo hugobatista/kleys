@@ -394,3 +394,20 @@ class TestDelete:
         keyring.delete_password.side_effect = OSError("dbus down")
         with pytest.raises(kr.KeyringUnavailableError):
             kr.delete("myapp")
+
+
+class TestSecretServiceTimeout:
+    def test_timeout_returns_unavailable(self, mocker: MockerFixture) -> None:
+        import threading
+
+        release = threading.Event()
+
+        def probe() -> str:
+            release.wait(1)
+            return "available"
+
+        mocker.patch.object(kr, "_probe_secret_service", side_effect=probe)
+        try:
+            assert kr._secret_service_state(timeout=0.01) == "unavailable"
+        finally:
+            release.set()
