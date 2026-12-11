@@ -145,6 +145,7 @@ Both forms are accepted: `kleys [OPTIONS] COMMAND [ARGS...]` and
 |--------|-------------|
 | `--key KEY`, `-k KEY` | Keyring entry identifier (default: current folder name) |
 | `--secrets-file FILE`, `-f FILE` | Path to read secrets from (default: `.env`). Symlinks and non-regular files are refused on POSIX. kleys asks for confirmation before importing a file, and removes it after storing. If no file is found, kleys prompts for pasted input. |
+| `--stdin` | Read secrets from stdin even when a `.env` file exists. Without a terminal, `store` never prompts: an existing file is refused and the error points at `--stdin`. |
 | `--password PASSWORD` | Encrypt secrets with a password (AES-256-GCM). If omitted, resolves from `KLEYS_PASSWORD` env var or prompts. |
 | `--unencrypted`, `-u` | Disable encryption, store secrets as plaintext (default: encryption enabled). |
 

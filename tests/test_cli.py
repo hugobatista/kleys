@@ -760,6 +760,11 @@ class TestParseStoreOptions:
         assert opts["password"] is None
         assert opts["plaintext_mode"] is False
         assert opts["file"] is None
+        assert opts["stdin"] is False
+
+    def test_stdin_flag(self) -> None:
+        opts = cli._parse_store_options(["--stdin"])
+        assert opts["stdin"] is True
 
     def test_key_option(self) -> None:
         opts = cli._parse_store_options(["--key", "myapp"])
@@ -804,7 +809,7 @@ class TestParseStoreOptions:
 
 class TestHandleStore:
     def test_stores_from_file_after_confirmation(
-        self, mocker: MockerFixture
+        self, mocker: MockerFixture, mock_is_tty: None
     ) -> None:
         mocker.patch("os.path.exists", return_value=True)
         mock_offer = mocker.patch(
@@ -824,6 +829,7 @@ class TestHandleStore:
         mocker: MockerFixture,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
+        mock_is_tty: None,
     ) -> None:
         file = tmp_path / ".env"
         file.write_text("KEY=val\n")
@@ -838,7 +844,9 @@ class TestHandleStore:
         mock_offer.assert_called_once_with(".env", mocker.ANY, None, False)
         mock_remove.assert_called_once_with(".env")
 
-    def test_declined_confirmation_pastes(self, mocker: MockerFixture) -> None:
+    def test_declined_confirmation_pastes(
+        self, mocker: MockerFixture, mock_is_tty: None
+    ) -> None:
         mocker.patch("os.path.exists", return_value=True)
         mocker.patch("kleys.modes._offer_store_file", return_value=False)
         mocker.patch("kleys.modes.prompt_paste_content", return_value="PASTE=1")
@@ -875,6 +883,56 @@ class TestHandleStore:
 
         mock_store.assert_called_once_with("PASTE=1", mocker.ANY, None, False)
         mock_remove.assert_not_called()
+
+    def test_non_interactive_refuses_existing_file(
+        self,
+        mocker: MockerFixture,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_non_tty: None,
+    ) -> None:
+        (tmp_path / ".env").write_text("LOCAL=1\n")
+        mock_error = mocker.patch("kleys.cli.error")
+        mock_offer = mocker.patch("kleys.modes._offer_store_file")
+        mock_paste = mocker.patch("kleys.modes.prompt_paste_content")
+
+        monkeypatch.chdir(tmp_path)
+        with pytest.raises(SystemExit) as exc:
+            cli._handle_store([])
+
+        assert exc.value.code == 1
+        assert "--stdin" in mock_error.call_args[0][0]
+        mock_offer.assert_not_called()
+        mock_paste.assert_not_called()
+
+    def test_stdin_reads_even_with_env(
+        self,
+        mocker: MockerFixture,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_non_tty: None,
+    ) -> None:
+        dotenv = tmp_path / ".env"
+        dotenv.write_text("LOCAL=1\n")
+        mocker.patch("kleys.modes.prompt_paste_content", return_value="PASTE=1")
+        mock_store = mocker.patch("kleys.modes.store_content")
+        mock_remove = mocker.patch("os.remove")
+
+        monkeypatch.chdir(tmp_path)
+        cli._handle_store(["--stdin"])
+
+        mock_store.assert_called_once_with("PASTE=1", mocker.ANY, None, False)
+        mock_remove.assert_not_called()
+        assert dotenv.read_text() == "LOCAL=1\n"
+
+    def test_stdin_conflicts_with_secrets_file(
+        self, mocker: MockerFixture
+    ) -> None:
+        mock_error = mocker.patch("kleys.cli.error")
+        with pytest.raises(SystemExit) as exc:
+            cli._handle_store(["--stdin", "-f", "creds.env"])
+        assert exc.value.code == 1
+        assert "--stdin" in mock_error.call_args[0][0]
 
 
 class TestHandleDoctor:

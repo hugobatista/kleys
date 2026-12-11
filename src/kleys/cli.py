@@ -136,10 +136,11 @@ Usage: kleys store [OPTIONS]
 
   Store secrets for a key in the keyring without running a command.
 
-  Reads secrets from --secrets-file, from the default .env file, or from
-  pasted input, stores them for the given key and exits. When reading
-  from a file, kleys asks for confirmation first and removes the file
-  after storing.
+  Reads secrets from --secrets-file, from the default .env file, from
+  --stdin, or from pasted input, stores them for the given key and exits.
+  When reading from a file, kleys asks for confirmation first and removes
+  the file after storing. Without a terminal, kleys never prompts: an
+  existing file is refused unless --stdin is given.
 
 Aliases: add
 
@@ -150,6 +151,8 @@ Options:
                           Path to read secrets from (default: .env).
                           Symlinks and non-regular files are refused
                           on POSIX.
+  --stdin                 Read secrets from stdin, even when a .env
+                          file exists.
   --password PASSWORD     Encrypt secrets with a password (AES-256-GCM).
                           If PASSWORD is omitted, resolves from
                           KLEYS_PASSWORD env var or prompts.
@@ -305,6 +308,7 @@ def _parse_store_options(args: list[str]) -> dict[str, Any]:
         "password": None,
         "plaintext_mode": False,
         "file": None,
+        "stdin": False,
     }
     i = 0
     while i < len(args):
@@ -321,6 +325,9 @@ def _parse_store_options(args: list[str]) -> dict[str, Any]:
             opts["password"], i = r
         elif a in ("--unencrypted", "-u"):
             opts["plaintext_mode"] = True
+            i += 1
+        elif a == "--stdin":
+            opts["stdin"] = True
             i += 1
         else:
             error(f"error: unknown option {a!r}")
@@ -438,29 +445,42 @@ def _handle_store(args: list[str]) -> None:
     opts = _parse_store_options(args)
     app_name = resolve_app_name(opts["app_name"])
 
-    if opts["file"] is not None:
-        source = opts["file"]
-        if not os.path.exists(source):
+    if opts["stdin"] and opts["file"] is not None:
+        error("error: --stdin cannot be combined with --secrets-file")
+        sys.exit(1)
+
+    if opts["stdin"]:
+        _store_pasted(app_name, opts)
+        return
+
+    source = opts["file"] if opts["file"] is not None else ".env"
+    if not os.path.exists(source):
+        if opts["file"] is not None:
             error(f"Error: File not found: {source}")
             sys.exit(1)
-    else:
-        source = ".env"
-        if not os.path.exists(source):
-            content = modes.prompt_paste_content()
-            modes.store_content(
-                content, app_name, opts["password"], opts["plaintext_mode"]
-            )
-            return
+        _store_pasted(app_name, opts)
+        return
+
+    if not sys.stdin.isatty():
+        error(
+            f"Error: '{source}' already exists. Use '--stdin' to read from"
+            " stdin."
+        )
+        sys.exit(1)
 
     if modes._offer_store_file(
         source, app_name, opts["password"], opts["plaintext_mode"]
     ):
         os.remove(source)
     else:
-        content = modes.prompt_paste_content()
-        modes.store_content(
-            content, app_name, opts["password"], opts["plaintext_mode"]
-        )
+        _store_pasted(app_name, opts)
+
+
+def _store_pasted(app_name: str, opts: dict[str, Any]) -> None:
+    content = modes.prompt_paste_content()
+    modes.store_content(
+        content, app_name, opts["password"], opts["plaintext_mode"]
+    )
 
 
 def _format_doctor(diag: kr.KeyringDiagnosis) -> str:
