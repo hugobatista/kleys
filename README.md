@@ -133,11 +133,12 @@ Both forms are accepted: `kleys [OPTIONS] COMMAND [ARGS...]` and
 
 | Option | Description |
 |--------|-------------|
-| `--secrets-file FILE`, `-f FILE` | Path used to expose secrets to the subprocess in file mode (default mode). A temp file is created at this path with the secrets and `SECRETS_FILE` env var points to it. On POSIX, the file is written with mode `0600`, and symlinks or non-regular files are refused; Windows does not apply these checks. If FILE already exists and no keyring entry is found for the key, kleys offers to import it into the keyring (default: `.env`) |
+| `--secrets-file FILE`, `-f FILE` | Path used to expose secrets to the subprocess in file mode (default mode). A temp file is created at this path with the secrets and `SECRETS_FILE` env var points to it. On POSIX, the file is written with mode `0600`, and symlinks or non-regular files are refused; Windows does not apply these checks. If FILE already exists and no keyring entry is found for the key, kleys offers to import it into the keyring (default: `.env`). Without a terminal, an existing FILE is refused unless `--force` is given |
 | `--key KEY`, `-k KEY` | Keyring entry identifier (default: current folder name) |
 | `--export`, `-e` | Export secrets as environment variables directly to the subprocess (overrides file mode, no temp file created). The secrets content must be in valid `KEY=VALUE` format per line — the user is responsible for correct formatting. |
 | `--password PASSWORD` | Encrypt secrets with a password (AES-256-GCM). If omitted, resolves from `KLEYS_PASSWORD` env var or prompts. |
 | `--unencrypted`, `-u` | Disable encryption, store/retrieve secrets as plaintext (default: encryption enabled). |
+| `--force` | Overwrite an existing secrets file without asking and delete it when the command exits. Required when stdin is not a terminal; the error names `--force`, `--secrets-file` and `--export`. |
 
 ### Store Options
 

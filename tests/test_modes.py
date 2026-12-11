@@ -786,7 +786,10 @@ class TestDispatch:
         subprocess.run.assert_called_once()
 
     def test_local_file_decline_file_mode(
-        self, mocker: MockerFixture, tmp_path: Path
+        self,
+        mocker: MockerFixture,
+        tmp_path: Path,
+        mock_is_tty: None,
     ) -> None:
         file = tmp_path / ".env"
         file.write_text("LOCAL=used\n")
@@ -841,7 +844,10 @@ class TestDispatch:
         assert env_arg["KEY"] == "pasted_value"
 
     def test_local_file_decline_file_mode_not_found(
-        self, mocker: MockerFixture, tmp_path: Path
+        self,
+        mocker: MockerFixture,
+        tmp_path: Path,
+        mock_is_tty: None,
     ) -> None:
         file = tmp_path / ".env"
         file.write_text("LOCAL=used\n")
@@ -896,7 +902,10 @@ class TestDispatch:
         assert exc.value.code == 127
 
     def test_local_file_key_exists_file_mode(
-        self, mocker: MockerFixture, tmp_path: Path
+        self,
+        mocker: MockerFixture,
+        tmp_path: Path,
+        mock_is_tty: None,
     ) -> None:
         file = tmp_path / ".env"
         file.write_text("LOCAL=from_dotenv\n")
@@ -925,6 +934,69 @@ class TestDispatch:
             )
         env_arg = subprocess.run.call_args[1]["env"]
         assert env_arg["SECRETS_FILE"] == str(file.absolute())
+
+    def test_non_interactive_file_exists_requires_force(
+        self,
+        mocker: MockerFixture,
+        tmp_path: Path,
+        mock_non_tty: None,
+        capsys,
+    ) -> None:
+        file = tmp_path / ".env"
+        file.write_text("LOCAL=used\n")
+        mocker.patch("kleys.modes.kr.lookup", return_value="plaintext")
+        mocker.patch("kleys.utils.setup_cleanup")
+        import subprocess
+
+        subprocess.run.reset_mock()
+        with pytest.raises(SystemExit) as exc:
+            modes.dispatch(
+                command=["tool"],
+                file=str(file),
+                app_name="testapp",
+                source_mode=False,
+                password=None,
+                plaintext_mode=False,
+            )
+        assert exc.value.code == 1
+        assert "--force" in capsys.readouterr().err
+        subprocess.run.assert_not_called()
+        assert file.read_text(encoding="utf-8") == "LOCAL=used\n"
+
+    def test_force_overwrites_without_confirm(
+        self,
+        mocker: MockerFixture,
+        tmp_path: Path,
+        mock_non_tty: None,
+    ) -> None:
+        file = tmp_path / ".env"
+        file.write_text("LOCAL=used\n")
+        mocker.patch(
+            "kleys.modes.kr.lookup",
+            return_value="kleys-enc:v2:encrypted-blob",
+        )
+        mocker.patch("kleys.modes.resolve_decrypt_password", return_value="pw")
+        mocker.patch(
+            "kleys.modes.crypto.decrypt", return_value="KEY=from_keyring"
+        )
+        confirm = mocker.patch("typer.confirm")
+        mocker.patch("kleys.utils.setup_cleanup")
+        import subprocess
+
+        subprocess.run.reset_mock()
+        with pytest.raises(SystemExit) as exc:
+            modes.dispatch(
+                command=["tool"],
+                file=str(file),
+                app_name="testapp",
+                source_mode=False,
+                password=None,
+                plaintext_mode=False,
+                force=True,
+            )
+        assert exc.value.code == 0
+        confirm.assert_not_called()
+        subprocess.run.assert_called_once()
 
     def test_local_file_key_exists_source_mode(
         self, mocker: MockerFixture, tmp_path: Path
@@ -957,7 +1029,10 @@ class TestDispatch:
         assert "LOCAL" not in env_arg
 
     def test_local_file_decline_overwrite_cancelled(
-        self, mocker: MockerFixture, tmp_path: Path
+        self,
+        mocker: MockerFixture,
+        tmp_path: Path,
+        mock_is_tty: None,
     ) -> None:
         file = tmp_path / ".env"
         file.write_text("SECRET=old\n")
@@ -976,7 +1051,10 @@ class TestDispatch:
         assert exc.value.code == 1
 
     def test_local_file_decline_overwrite_abort(
-        self, mocker: MockerFixture, tmp_path: Path
+        self,
+        mocker: MockerFixture,
+        tmp_path: Path,
+        mock_is_tty: None,
     ) -> None:
         file = tmp_path / ".env"
         file.write_text("SECRET=old\n")

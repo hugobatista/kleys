@@ -77,6 +77,9 @@ Options:
                         KLEYS_PASSWORD env var or prompts.
   --unencrypted, -u     Disable encryption, store/retrieve secrets as
                         plaintext (default: encryption is enabled).
+  --force               Overwrite an existing secrets file without
+                        asking and delete it when the command exits.
+                        Required when stdin is not a terminal.
   --help, -h            Show this help message
 
 FD mode (no disk I/O):
@@ -228,6 +231,7 @@ def _parse_options(args: list[str]) -> tuple[dict[str, Any], list[str]]:
         "source_mode": False,
         "password": None,
         "plaintext_mode": False,
+        "force": False,
     }
     i = 0
     while i < len(args):
@@ -247,6 +251,9 @@ def _parse_options(args: list[str]) -> tuple[dict[str, Any], list[str]]:
             opts["password"], i = r
         elif a in ("--unencrypted", "-u"):
             opts["plaintext_mode"] = True
+            i += 1
+        elif a == "--force":
+            opts["force"] = True
             i += 1
         elif a == "--":
             i += 1

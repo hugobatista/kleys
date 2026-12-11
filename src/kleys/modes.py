@@ -190,18 +190,34 @@ def _interactive_prompt_and_store(
     return content
 
 
-def _warn_overwrite(file: str) -> None:
+def _warn_overwrite(file: str, ask: bool = True) -> None:
     import typer
 
     console.warn(
         f"The existing '{file}' will be overwritten by the secrets temp file."
     )
+    if not ask:
+        return
     try:
         if not typer.confirm("Continue?"):
             sys.exit(1)
     except typer.Abort:
         sys.exit(1)
     typer.echo("")
+
+
+def _require_overwrite(file: str, force: bool) -> None:
+    if force:
+        _warn_overwrite(file, ask=False)
+        return
+    if not sys.stdin.isatty():
+        console.error(
+            f"Error: '{file}' already exists. Use '--force' to overwrite"
+            " and delete it, or '--secrets-file FILE' / '--export' to"
+            " avoid writing that path."
+        )
+        sys.exit(1)
+    _warn_overwrite(file)
 
 
 def _env(**extra: str) -> dict[str, str]:
@@ -305,6 +321,7 @@ def dispatch(
     source_mode: bool,
     password: str | None,
     plaintext_mode: bool,
+    force: bool = False,
 ) -> None:
     if not command:
         console.error("Error: No command specified.")
@@ -325,9 +342,9 @@ def dispatch(
                     resolved_app, password, plaintext_mode
                 )
             elif not source_mode:
-                _warn_overwrite(file)
+                _require_overwrite(file, force)
         elif not source_mode:
-            _warn_overwrite(file)
+            _require_overwrite(file, force)
 
     if secrets_content is None:
         secrets_content = _interactive_prompt_and_store(

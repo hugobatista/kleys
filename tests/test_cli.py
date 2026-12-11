@@ -21,7 +21,13 @@ class TestParseOptions:
         assert opts["source_mode"] is False
         assert opts["password"] is None
         assert opts["plaintext_mode"] is False
+        assert opts["force"] is False
         assert cmd == []
+
+    def test_force_flag(self) -> None:
+        opts, cmd = cli._parse_options(["--force", "tool"])
+        assert opts["force"] is True
+        assert cmd == ["tool"]
 
     def test_help_exits(self) -> None:
         with pytest.raises(SystemExit):
@@ -207,6 +213,7 @@ class TestMain:
             source_mode=False,
             password=None,
             plaintext_mode=False,
+            force=False,
         )
 
     def test_app_name_defaults_to_cwd(self, mocker: MockerFixture) -> None:
