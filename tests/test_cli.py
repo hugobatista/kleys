@@ -761,10 +761,15 @@ class TestParseStoreOptions:
         assert opts["plaintext_mode"] is False
         assert opts["file"] is None
         assert opts["stdin"] is False
+        assert opts["force"] is False
 
     def test_stdin_flag(self) -> None:
         opts = cli._parse_store_options(["--stdin"])
         assert opts["stdin"] is True
+
+    def test_force_flag(self) -> None:
+        opts = cli._parse_store_options(["--force"])
+        assert opts["force"] is True
 
     def test_key_option(self) -> None:
         opts = cli._parse_store_options(["--key", "myapp"])
@@ -901,7 +906,9 @@ class TestHandleStore:
             cli._handle_store([])
 
         assert exc.value.code == 1
-        assert "--stdin" in mock_error.call_args[0][0]
+        message = mock_error.call_args[0][0]
+        assert "--force" in message
+        assert "--stdin" in message
         mock_offer.assert_not_called()
         mock_paste.assert_not_called()
 
@@ -933,6 +940,37 @@ class TestHandleStore:
             cli._handle_store(["--stdin", "-f", "creds.env"])
         assert exc.value.code == 1
         assert "--stdin" in mock_error.call_args[0][0]
+
+    def test_force_imports_secrets_file(
+        self, mocker: MockerFixture, mock_non_tty: None
+    ) -> None:
+        mocker.patch("os.path.exists", return_value=True)
+        mock_import = mocker.patch("kleys.modes.import_secrets_file")
+        mock_remove = mocker.patch("os.remove")
+
+        cli._handle_store(["--secrets-file", "creds.env", "--force"])
+
+        mock_import.assert_called_once_with(
+            "creds.env", mocker.ANY, None, False
+        )
+        mock_remove.assert_called_once_with("creds.env")
+
+    def test_force_imports_default_env(
+        self,
+        mocker: MockerFixture,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        mock_non_tty: None,
+    ) -> None:
+        (tmp_path / ".env").write_text("LOCAL=1\n")
+        mock_import = mocker.patch("kleys.modes.import_secrets_file")
+        mock_remove = mocker.patch("os.remove")
+
+        monkeypatch.chdir(tmp_path)
+        cli._handle_store(["--force"])
+
+        mock_import.assert_called_once_with(".env", mocker.ANY, None, False)
+        mock_remove.assert_called_once_with(".env")
 
 
 class TestHandleDoctor:

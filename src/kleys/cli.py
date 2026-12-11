@@ -140,7 +140,7 @@ Usage: kleys store [OPTIONS]
   --stdin, or from pasted input, stores them for the given key and exits.
   When reading from a file, kleys asks for confirmation first and removes
   the file after storing. Without a terminal, kleys never prompts: an
-  existing file is refused unless --stdin is given.
+  existing file is refused unless --force or --stdin is given.
 
 Aliases: add
 
@@ -153,6 +153,9 @@ Options:
                           on POSIX.
   --stdin                 Read secrets from stdin, even when a .env
                           file exists.
+  --force                 Import an existing file without asking and
+                          delete it after storing. Required without a
+                          terminal.
   --password PASSWORD     Encrypt secrets with a password (AES-256-GCM).
                           If PASSWORD is omitted, resolves from
                           KLEYS_PASSWORD env var or prompts.
@@ -309,6 +312,7 @@ def _parse_store_options(args: list[str]) -> dict[str, Any]:
         "plaintext_mode": False,
         "file": None,
         "stdin": False,
+        "force": False,
     }
     i = 0
     while i < len(args):
@@ -328,6 +332,9 @@ def _parse_store_options(args: list[str]) -> dict[str, Any]:
             i += 1
         elif a == "--stdin":
             opts["stdin"] = True
+            i += 1
+        elif a == "--force":
+            opts["force"] = True
             i += 1
         else:
             error(f"error: unknown option {a!r}")
@@ -461,10 +468,17 @@ def _handle_store(args: list[str]) -> None:
         _store_pasted(app_name, opts)
         return
 
+    if opts["force"]:
+        modes.import_secrets_file(
+            source, app_name, opts["password"], opts["plaintext_mode"]
+        )
+        os.remove(source)
+        return
+
     if not sys.stdin.isatty():
         error(
-            f"Error: '{source}' already exists. Use '--stdin' to read from"
-            " stdin."
+            f"Error: '{source}' already exists. Use '--force' to import and"
+            " delete it, or '--stdin' to read from stdin."
         )
         sys.exit(1)
 

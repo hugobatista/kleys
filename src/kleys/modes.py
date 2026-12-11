@@ -105,6 +105,14 @@ def _offer_store_file(
         typer.echo("")
     if not answer.lower().startswith("y"):
         return False
+    import_secrets_file(file, app_name, password, plaintext_mode)
+    return True
+
+
+def import_secrets_file(
+    file: str, app_name: str, password: str | None, plaintext_mode: bool
+) -> None:
+    """Read ``file`` and store it in the keyring, without asking."""
     try:
         content = read_secrets_file(file)
     except SecretsFileError as exc:
@@ -116,7 +124,6 @@ def _offer_store_file(
         )
         sys.exit(1)
     store_content(content, app_name, password, plaintext_mode)
-    return True
 
 
 def _try_load_from_keyring(
