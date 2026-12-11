@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -1147,3 +1148,169 @@ class TestDispatch:
                 plaintext_mode=False,
             )
         assert exc.value.code == 1
+
+
+class TestReadStdinContent:
+    def test_reads_all_and_strips_trailing_newlines(
+        self, mocker: MockerFixture, mock_non_tty: None
+    ) -> None:
+        mocker.patch.object(sys.stdin, "read", return_value="A=1\n\nB=2\n")
+        assert modes.read_stdin_content() == "A=1\n\nB=2"
+
+    def test_tty_warns(self, mocker: MockerFixture, mock_is_tty: None) -> None:
+        mocker.patch.object(sys.stdin, "read", return_value="A=1")
+        mock_warn = mocker.patch("kleys.modes.console.warn")
+        assert modes.read_stdin_content() == "A=1"
+        mock_warn.assert_called_once()
+
+    def test_empty_exits(
+        self, mocker: MockerFixture, mock_non_tty: None
+    ) -> None:
+        mocker.patch.object(sys.stdin, "read", return_value="\n")
+        mock_error = mocker.patch("kleys.modes.console.error")
+        with pytest.raises(SystemExit) as exc:
+            modes.read_stdin_content()
+        assert exc.value.code == 1
+        assert "No secrets provided" in mock_error.call_args[0][0]
+
+    def test_too_large_exits(
+        self, mocker: MockerFixture, mock_non_tty: None
+    ) -> None:
+        mocker.patch.object(modes, "_MAX_STDIN_CHARS", 5)
+        mocker.patch.object(sys.stdin, "read", return_value="123456")
+        mock_error = mocker.patch("kleys.modes.console.error")
+        with pytest.raises(SystemExit) as exc:
+            modes.read_stdin_content()
+        assert exc.value.code == 1
+        assert "character limit" in mock_error.call_args[0][0]
+
+
+class TestOfferStoreFileNonTty:
+    def test_non_tty_returns_false(
+        self, mocker: MockerFixture, tmp_path: Path, mock_non_tty: None
+    ) -> None:
+        file = tmp_path / ".env"
+        file.write_text("K=v\n")
+        prompt = mocker.patch("typer.prompt")
+        assert modes._offer_store_file(str(file), "myapp", None, True) is False
+        prompt.assert_not_called()
+
+
+class TestInteractivePromptNonTty:
+    def test_non_tty_exits(
+        self, mocker: MockerFixture, mock_non_tty: None
+    ) -> None:
+        mock_error = mocker.patch("kleys.modes.console.error")
+        with pytest.raises(SystemExit) as exc:
+            modes._interactive_prompt_and_store("myapp", None, False)
+        assert exc.value.code == 1
+        assert "not a terminal" in mock_error.call_args[0][0]
+
+
+class TestStoreContentErrors:
+    def test_memory_error_exits(self, mocker: MockerFixture) -> None:
+        mocker.patch("kleys.modes.resolve_encrypt_password", return_value="pw")
+        mocker.patch("kleys.modes.crypto.scrypt_write_n", return_value=2**17)
+        mocker.patch("kleys.modes.crypto.encrypt", side_effect=MemoryError)
+        mock_error = mocker.patch("kleys.modes.console.error")
+        with pytest.raises(SystemExit) as exc:
+            modes.store_content("K=v", "myapp", None, False)
+        assert exc.value.code == 1
+        assert "not enough memory" in mock_error.call_args[0][0]
+
+    def test_invalid_scrypt_n_exits(self, mocker: MockerFixture) -> None:
+        mocker.patch("kleys.modes.resolve_encrypt_password", return_value="pw")
+        mocker.patch(
+            "kleys.modes.crypto.scrypt_write_n",
+            side_effect=ValueError("KLEYS_SCRYPT_N must be an integer"),
+        )
+        mock_error = mocker.patch("kleys.modes.console.error")
+        with pytest.raises(SystemExit) as exc:
+            modes.store_content("K=v", "myapp", None, False)
+        assert exc.value.code == 1
+        assert "KLEYS_SCRYPT_N must be an integer" in mock_error.call_args[0][0]
+
+    def test_low_scrypt_n_warns(self, mocker: MockerFixture) -> None:
+        mocker.patch("kleys.modes.resolve_encrypt_password", return_value="pw")
+        mocker.patch("kleys.modes.crypto.scrypt_write_n", return_value=2**14)
+        mocker.patch("kleys.modes.crypto.encrypt", return_value="encrypted")
+        mock_warn = mocker.patch("kleys.modes.console.warn")
+        mocker.patch("kleys.modes.kr.store")
+        modes.store_content("K=v", "myapp", None, False)
+        assert "below the default" in mock_warn.call_args[0][0]
+
+
+class TestMigrationErrors:
+    def test_memory_error_warns(self, mocker: MockerFixture) -> None:
+        mocker.patch("kleys.modes.kr.lookup", return_value=_UNMARKED_V1)
+        mocker.patch(
+            "kleys.modes.resolve_decrypt_password",
+            return_value="legacy-password",
+        )
+        mocker.patch("kleys.modes.crypto.decrypt", return_value="A=1")
+        mocker.patch("kleys.modes.crypto.encrypt", side_effect=MemoryError)
+        mock_warn = mocker.patch("kleys.modes.console.warn")
+        assert modes._try_load_from_keyring("myapp", None, False) == "A=1"
+        assert "could not upgrade" in mock_warn.call_args[0][0]
+
+    def test_value_error_warns(self, mocker: MockerFixture) -> None:
+        mocker.patch("kleys.modes.kr.lookup", return_value=_UNMARKED_V1)
+        mocker.patch(
+            "kleys.modes.resolve_decrypt_password",
+            return_value="legacy-password",
+        )
+        mocker.patch("kleys.modes.crypto.decrypt", return_value="A=1")
+        mocker.patch(
+            "kleys.modes.crypto.encrypt",
+            side_effect=ValueError("bad KLEYS_SCRYPT_N"),
+        )
+        mock_warn = mocker.patch("kleys.modes.console.warn")
+        assert modes._try_load_from_keyring("myapp", None, False) == "A=1"
+        assert "could not upgrade" in mock_warn.call_args[0][0]
+
+
+class TestDispatchStdin:
+    def test_stdin_mode_stores_and_runs(
+        self, mocker: MockerFixture, mock_non_tty: None
+    ) -> None:
+        mocker.patch("kleys.modes.read_stdin_content", return_value="A=1")
+        store = mocker.patch("kleys.modes.store_content")
+        lookup = mocker.patch("kleys.modes.kr.lookup")
+        mocker.patch("kleys.modes.setup_cleanup")
+        with pytest.raises(SystemExit) as exc:
+            modes.dispatch(
+                command=["tool"],
+                file=".env",
+                app_name="testapp",
+                source_mode=True,
+                password=None,
+                plaintext_mode=False,
+                stdin_mode=True,
+            )
+        assert exc.value.code == 0
+        store.assert_called_once_with("A=1", "testapp", None, False)
+        lookup.assert_not_called()
+
+    def test_stdin_mode_existing_file_requires_force(
+        self,
+        mocker: MockerFixture,
+        tmp_path: Path,
+        mock_non_tty: None,
+    ) -> None:
+        file = tmp_path / ".env"
+        file.write_text("OLD=1\n")
+        mocker.patch("kleys.modes.read_stdin_content", return_value="A=1")
+        mocker.patch("kleys.modes.store_content")
+        mocker.patch("kleys.modes.setup_cleanup")
+        with pytest.raises(SystemExit) as exc:
+            modes.dispatch(
+                command=["tool"],
+                file=str(file),
+                app_name="testapp",
+                source_mode=False,
+                password=None,
+                plaintext_mode=False,
+                stdin_mode=True,
+            )
+        assert exc.value.code == 1
+        assert file.read_text(encoding="utf-8") == "OLD=1\n"

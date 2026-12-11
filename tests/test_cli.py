@@ -214,6 +214,7 @@ class TestMain:
             password=None,
             plaintext_mode=False,
             force=False,
+            stdin_mode=False,
         )
 
     def test_app_name_defaults_to_cwd(self, mocker: MockerFixture) -> None:
@@ -928,7 +929,7 @@ class TestHandleStore:
     ) -> None:
         dotenv = tmp_path / ".env"
         dotenv.write_text("LOCAL=1\n")
-        mocker.patch("kleys.modes.prompt_paste_content", return_value="PASTE=1")
+        mocker.patch("kleys.modes.read_stdin_content", return_value="PASTE=1")
         mock_store = mocker.patch("kleys.modes.store_content")
         mock_remove = mocker.patch("os.remove")
 
@@ -1317,3 +1318,15 @@ class TestImportGraph:
         )
         _, err = proc.communicate()
         assert proc.returncode == 0, err.decode()
+
+
+class TestRunStdinOption:
+    def test_parse_stdin(self) -> None:
+        opts, command = cli._parse_options(["--stdin", "run"])
+        assert opts["stdin_mode"] is True
+        assert command == ["run"]
+
+    def test_main_passes_stdin_mode(self, mocker: MockerFixture) -> None:
+        dispatch = mocker.patch("kleys.modes.dispatch")
+        cli.main(["run", "--stdin", "--", "echo"])
+        assert dispatch.call_args.kwargs["stdin_mode"] is True

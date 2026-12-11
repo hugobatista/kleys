@@ -25,6 +25,7 @@ from kleys.utils import (
 
 _EXIT_COMMAND_NOT_FOUND = 127
 _EXIT_COMMAND_NOT_EXECUTABLE = 126
+_MAX_STDIN_CHARS = 10 * 1024 * 1024
 
 
 def resolve_app_name(name: str | None) -> str:
@@ -55,7 +56,25 @@ def store_content(
                     " --password PASSWORD."
                 )
                 sys.exit(1)
-            kr.store(app_name, crypto.encrypt(content, pw, app_name))
+            try:
+                n = crypto.scrypt_write_n()
+                if n < crypto.DEFAULT_SCRYPT_N:
+                    console.warn(
+                        f"Warning: KLEYS_SCRYPT_N={n} is below the"
+                        f" default {crypto.DEFAULT_SCRYPT_N}; new entries"
+                        " use a lower KDF cost."
+                    )
+                payload = crypto.encrypt(content, pw, app_name)
+            except MemoryError:
+                console.error(
+                    "Error: not enough memory to encrypt secrets."
+                    " Lower KLEYS_SCRYPT_N and retry."
+                )
+                sys.exit(1)
+            except ValueError as exc:
+                console.error(f"Error: {exc}. Lower KLEYS_SCRYPT_N and retry.")
+                sys.exit(1)
+            kr.store(app_name, payload)
     except KeyringUnavailableError:
         _abort_keyring_unavailable()
     if plaintext_mode:
@@ -89,9 +108,30 @@ def prompt_paste_content() -> str:
     return secrets_input
 
 
+def read_stdin_content() -> str:
+    if sys.stdin.isatty():
+        console.warn(
+            "Warning: reading secrets from the terminal; input is echoed."
+            " Pipe a file or use a hidden prompt instead."
+        )
+    content = sys.stdin.read(_MAX_STDIN_CHARS + 1)
+    if len(content) > _MAX_STDIN_CHARS:
+        console.error(
+            f"Error: stdin exceeds the {_MAX_STDIN_CHARS} character limit."
+        )
+        sys.exit(1)
+    content = content.rstrip("\n")
+    if not content:
+        console.error("Error: No secrets provided on stdin.")
+        sys.exit(1)
+    return content
+
+
 def _offer_store_file(
     file: str, app_name: str, password: str | None, plaintext_mode: bool
 ) -> bool:
+    if not sys.stdin.isatty():
+        return False
     console.info(f"\u2139 Found existing local file: {file}")
     import typer
 
@@ -165,10 +205,11 @@ def _try_load_from_keyring(
         if crypto.needs_migration(payload):
             try:
                 kr.store(app_name, crypto.encrypt(decrypted, pw, app_name))
-            except (KeyringUnavailableError, OSError):
+            except (KeyringUnavailableError, OSError, MemoryError, ValueError):
                 console.warn(
                     f"Warning: could not upgrade entry for '{app_name}' to"
-                    " AES-256-GCM; keeping the v1 payload."
+                    " AES-256-GCM; keeping the v1 payload. Lower"
+                    " KLEYS_SCRYPT_N if memory is limited."
                 )
         return decrypted
     if not plaintext_mode:
@@ -185,6 +226,12 @@ def _interactive_prompt_and_store(
     plaintext_mode: bool,
 ) -> str:
     console.warn(f"\u26a0 No secrets found for key='{app_name}' in keyring.")
+    if not sys.stdin.isatty():
+        console.error(
+            "Error: No secrets found and stdin is not a terminal."
+            " Use 'kleys store --stdin' or 'kleys run --stdin'."
+        )
+        sys.exit(1)
     content = prompt_paste_content()
     store_content(content, app_name, password, plaintext_mode)
     return content
@@ -225,7 +272,8 @@ def _env(**extra: str) -> dict[str, str]:
     env = {
         k: v
         for k, v in os.environ.items()
-        if k not in ("KLEYS_PASSWORD", "KEYRING_PROPERTY_APPID")
+        if k
+        not in ("KLEYS_PASSWORD", "KLEYS_SCRYPT_N", "KEYRING_PROPERTY_APPID")
     }
     env.update(extra)
     return env
@@ -323,6 +371,7 @@ def dispatch(
     password: str | None,
     plaintext_mode: bool,
     force: bool = False,
+    stdin_mode: bool = False,
 ) -> None:
     if not command:
         console.error("Error: No command specified.")
@@ -331,9 +380,15 @@ def dispatch(
     resolved_app = resolve_app_name(app_name)
     use_fd = any("@SECRETS@" in arg for arg in command)
 
-    secrets_content = _try_load_from_keyring(
-        resolved_app, password, plaintext_mode
-    )
+    secrets_content: str | None
+    if stdin_mode:
+        stdin_content = read_stdin_content()
+        store_content(stdin_content, resolved_app, password, plaintext_mode)
+        secrets_content = stdin_content
+    else:
+        secrets_content = _try_load_from_keyring(
+            resolved_app, password, plaintext_mode
+        )
 
     if not use_fd and os.path.exists(file):
         if secrets_content is None:

@@ -80,6 +80,9 @@ Options:
   --force               Overwrite an existing secrets file without
                         asking and delete it when the command exits.
                         Required when stdin is not a terminal.
+  --stdin               Read secrets from stdin until EOF, store them for
+                        the key, then run the command. The child does not
+                        receive stdin. Useful in scripts and CI.
   --help, -h            Show this help message
 
 FD mode (no disk I/O):
@@ -154,8 +157,8 @@ Options:
                           Path to read secrets from (default: .env).
                           Symlinks and non-regular files are refused
                           on POSIX.
-  --stdin                 Read secrets from stdin, even when a .env
-                          file exists.
+  --stdin                 Read secrets from stdin until EOF, even when a
+                          .env file exists. Blank lines are preserved.
   --force                 Import an existing file without asking and
                           delete it after storing. Required without a
                           terminal.
@@ -232,6 +235,7 @@ def _parse_options(args: list[str]) -> tuple[dict[str, Any], list[str]]:
         "password": None,
         "plaintext_mode": False,
         "force": False,
+        "stdin_mode": False,
     }
     i = 0
     while i < len(args):
@@ -254,6 +258,9 @@ def _parse_options(args: list[str]) -> tuple[dict[str, Any], list[str]]:
             i += 1
         elif a == "--force":
             opts["force"] = True
+            i += 1
+        elif a == "--stdin":
+            opts["stdin_mode"] = True
             i += 1
         elif a == "--":
             i += 1
@@ -464,7 +471,7 @@ def _handle_store(args: list[str]) -> None:
         sys.exit(1)
 
     if opts["stdin"]:
-        _store_pasted(app_name, opts)
+        _store_stdin(app_name, opts)
         return
 
     source = opts["file"] if opts["file"] is not None else ".env"
@@ -499,6 +506,13 @@ def _handle_store(args: list[str]) -> None:
 
 def _store_pasted(app_name: str, opts: dict[str, Any]) -> None:
     content = modes.prompt_paste_content()
+    modes.store_content(
+        content, app_name, opts["password"], opts["plaintext_mode"]
+    )
+
+
+def _store_stdin(app_name: str, opts: dict[str, Any]) -> None:
+    content = modes.read_stdin_content()
     modes.store_content(
         content, app_name, opts["password"], opts["plaintext_mode"]
     )
