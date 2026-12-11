@@ -19,6 +19,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -84,6 +85,11 @@ def export_script(mapping: dict[str, str]) -> str:
     parts.append('printf "KLEYS_PASSWORD=%s\\n" "${KLEYS_PASSWORD-UNSET}"')
     return "; ".join(parts)
 
+
+RUN_EXIT_SCRIPT = (
+    'printf "@BEGIN@\\n"; cat "$SECRETS_FILE"; '
+    'printf "@MODE@ %s\\n" "$(stat -c %a "$SECRETS_FILE")"; exit 42'
+)
 
 FD_SCRIPT = (
     'printf "@BEGIN@\\n"; cat @SECRETS@; '
@@ -369,6 +375,8 @@ class Host:
             for mapping in MAPPINGS:
                 action = {"op": "store_plain", "key": key, "secret": mapping}
                 choices.append({"weight": 2, "action": action})
+                action = {"op": "store_nopw", "key": key, "secret": mapping}
+                choices.append({"weight": 2, "action": action})
         for key in (*KEYS, *LEGACY_KEYS):
             choices.append(
                 {"weight": 2, "action": {"op": "lookup", "key": key}}
@@ -392,6 +400,15 @@ class Host:
                 {"weight": 1, "action": {"op": "run_fd", "key": key}}
             )
             choices.append(
+                {"weight": 1, "action": {"op": "run_exit", "key": key}}
+            )
+            choices.append(
+                {"weight": 1, "action": {"op": "run_force_dir", "key": key}}
+            )
+            choices.append(
+                {"weight": 1, "action": {"op": "run_signal", "key": key}}
+            )
+            choices.append(
                 {"weight": 1, "action": {"op": "lookup_nopw", "key": key}}
             )
             choices.append(
@@ -405,12 +422,16 @@ class Host:
             )
         for key in KEYS:
             choices.append({"action": {"op": "clear", "key": key}})
-        return [
+            choices.append({"action": {"op": "clear_noforce", "key": key}})
+        filtered = [
             choice
             for choice in choices
             if choice["action"]["op"] not in skip
             and (not only or choice["action"]["op"] in only)
         ]
+        if not filtered:
+            raise ValueError("TEAR_MODEL_ONLY/TEAR_MODEL_SKIP left no choices")
+        return filtered
 
     def _act(self, request: dict[str, Any]) -> dict[str, Any]:
         action = request.get("action") or {}
@@ -439,9 +460,56 @@ class Host:
             )
             reply = self._result(done)
         elif op == "run_file":
+            cwd = self._dir("run")
             done = self._kleys(
                 ["run", "--key", key, "--", "sh", "-c", RUN_SCRIPT],
-                self._dir("run"),
+                cwd,
+            )
+            reply = self._result(done)
+            context["dotenv"] = str(cwd / ".env")
+        elif op == "run_exit":
+            cwd = self._dir("run-exit")
+            done = self._kleys(
+                ["run", "--key", key, "--", "sh", "-c", RUN_EXIT_SCRIPT],
+                cwd,
+            )
+            reply = self._result(done)
+            context["dotenv"] = str(cwd / ".env")
+        elif op == "run_signal":
+            reply, cwd = self._run_signal(key)
+            context["dotenv"] = str(cwd / ".env")
+        elif op == "run_force_dir":
+            cwd = self._dir("run-force-dir")
+            target = cwd / "secrets-dir"
+            target.mkdir()
+            done = self._kleys(
+                [
+                    "run",
+                    "--force",
+                    "--key",
+                    key,
+                    "--secrets-file",
+                    str(target),
+                    "--",
+                    "sh",
+                    "-c",
+                    "exit 0",
+                ],
+                cwd,
+            )
+            reply = self._result(done)
+        elif op == "clear_noforce":
+            done = self._kleys(
+                ["clear", "--key", key], self._dir("clear-noforce")
+            )
+            reply = self._result(done)
+        elif op == "store_nopw":
+            cwd = self._dir("store-nopw")
+            done = self._kleys(
+                ["store", "--key", key],
+                cwd,
+                canonical(action["secret"]) + "\n",
+                drop=("KLEYS_PASSWORD",),
             )
             reply = self._result(done)
         elif op == "store_file":
@@ -566,6 +634,54 @@ class Host:
         done = self._kleys(args, cwd)
         return self._result(done), dotenv
 
+    def _run_signal(self, key: str) -> tuple[dict[str, Any], Path]:
+        cwd = self._dir("run-signal")
+        argv = [
+            sys.executable,
+            "-c",
+            "import sys; from kleys.cli import main; main()",
+            "run",
+            "--key",
+            key,
+            "--",
+            "sh",
+            "-c",
+            "sleep 1",
+        ]
+        proc = subprocess.Popen(
+            argv,
+            cwd=str(cwd),
+            env=self._env(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        dotenv = cwd / ".env"
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and not dotenv.exists():
+            if proc.poll() is not None:
+                break
+            time.sleep(0.01)
+        seen = dotenv.exists()
+        if proc.poll() is None:
+            proc.terminate()
+        try:
+            out, err = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            out, err = proc.communicate()
+        base = str(self.dir) if self.dir is not None else ""
+        return (
+            {
+                "exit": proc.returncode,
+                "stdout": out[-4000:].replace(base, "<trial>"),
+                "stderr": err[-2000:].replace(base, "<trial>"),
+                "file_seen": seen,
+            },
+            cwd,
+        )
+
     def _check_dotenv(self, context: dict[str, Any], name: str) -> None:
         path = Path(context["dotenv"])
         observed = path.read_text(encoding="utf-8") if path.exists() else None
@@ -675,11 +791,21 @@ class Host:
         elif op == "clear":
             self._check_clear(key, reply)
         elif op == "run_file":
-            self._check_run(key, reply, "run-file")
+            self._check_run(key, reply, "run-file", context, "run-file-deletes")
+        elif op == "run_exit":
+            self._check_run_exit(key, reply, context)
+        elif op == "run_force_dir":
+            self._check_run_force_dir(key, reply)
+        elif op == "run_signal":
+            self._check_run_signal(key, reply, context)
+        elif op == "clear_noforce":
+            self._check_clear_noforce(key, reply)
+        elif op == "store_nopw":
+            self._check_store_nopw(key, reply)
         elif op == "run_in_repo":
             self._check_run_needs_force(key, reply, context)
         elif op == "run_in_repo_force":
-            self._check_run(key, reply, "run-in-repo")
+            self._check_run(key, reply, "run-in-repo", context)
             if self.expected.get(key) is not None:
                 self._check_absent(
                     context["dotenv"], "run-in-repo-force-deletes"
@@ -970,7 +1096,92 @@ class Host:
                 observed=text[-200:],
             )
 
-    def _check_run(self, key: str, reply: dict[str, Any], prefix: str) -> None:
+    def _check_run_exit(
+        self, key: str, reply: dict[str, Any], context: dict[str, Any]
+    ) -> None:
+        if self.expected.get(key) is None:
+            self._assert_exit(reply, 1, "run-missing-exits")
+            return
+        self._assert_exit(reply, 42, "run-exit-code")
+        self._check_absent(context["dotenv"], "run-exit-deletes")
+
+    def _check_run_force_dir(self, key: str, reply: dict[str, Any]) -> None:
+        if self.expected.get(key) is None:
+            self._assert_exit(reply, 1, "run-missing-exits")
+            return
+        self._assert_exit(reply, 1, "run-directory-error")
+        if "could not write" not in reply["stderr"]:
+            raise ModelError(
+                "run-directory-error",
+                "the error does not say the file could not be written",
+                expected="could not write",
+                observed=reply["stderr"][-200:],
+            )
+
+    def _check_run_signal(
+        self, key: str, reply: dict[str, Any], context: dict[str, Any]
+    ) -> None:
+        if self.expected.get(key) is None:
+            self._assert_exit(reply, 1, "run-missing-exits")
+            return
+        if not reply["file_seen"]:
+            raise ModelError(
+                "run-signal-deletes",
+                "the secrets file was never created",
+                observed=reply["stderr"][-200:],
+            )
+        self._assert_exit(reply, 143, "run-signal-exit")
+        self._check_absent(context["dotenv"], "run-signal-deletes")
+
+    def _check_clear_noforce(self, key: str, reply: dict[str, Any]) -> None:
+        self._assert_exit(reply, 1, "clear-needs-force")
+        self._assert_names_flag(reply, "--force", "clear-needs-force")
+        stored = self.expected.get(key)
+        if stored is None:
+            return
+        after = self._lookup(key)
+        self._assert_exit(after, 0, "clear-noforce-keeps-entry")
+        observed = (after.get("json") or {}).get("secrets")
+        if observed != stored.mapping:
+            raise ModelError(
+                "clear-noforce-keeps-entry",
+                "a refused clear removed or changed the entry",
+                expected=stored.mapping,
+                observed=observed,
+            )
+
+    def _check_store_nopw(self, key: str, reply: dict[str, Any]) -> None:
+        self._assert_exit(reply, 1, "store-no-password-exits")
+        text = (reply["stdout"] + reply["stderr"]).lower()
+        if "password" not in text:
+            raise ModelError(
+                "store-no-password-exits",
+                "the error does not mention the missing password",
+                expected="password",
+                observed=text[-200:],
+            )
+        stored = self.expected.get(key)
+        if stored is None:
+            return
+        after = self._lookup(key)
+        self._assert_exit(after, 0, "store-no-password-keeps-entry")
+        observed = (after.get("json") or {}).get("secrets")
+        if observed != stored.mapping:
+            raise ModelError(
+                "store-no-password-keeps-entry",
+                "a failed store changed the entry",
+                expected=stored.mapping,
+                observed=observed,
+            )
+
+    def _check_run(
+        self,
+        key: str,
+        reply: dict[str, Any],
+        prefix: str,
+        context: dict[str, Any] | None = None,
+        deletes: str | None = None,
+    ) -> None:
         stored = self.expected.get(key)
         if stored is None:
             self._assert_exit(reply, 1, f"{prefix}-missing-exits")
@@ -996,6 +1207,9 @@ class Host:
                 expected="600",
                 observed=mode,
             )
+        if deletes is not None:
+            assert context is not None
+            self._check_absent(context["dotenv"], deletes)
         if key in LEGACY_KEYS:
             version = self._payload_version(key)
             if version != "v2":
