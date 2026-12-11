@@ -30,7 +30,7 @@ kleys -- python app.py
 
 **Under the hood:** kleys retrieves your secrets from the system keyring and passes them to your command — no permanent `.env` files on disk. It has three modes: **file mode** (default) writes a temp `.env` with secure permissions and deletes it after; **file descriptor mode** (`@SECRETS@`) passes secrets via an in-memory FD with zero disk writes; **export mode** (`--export`) exports secrets as real environment variables without writing any file.
 
-> **🔒 Encryption by default:** All secrets are encrypted with AES-256-GCM (scrypt, `n=2^14`) before being stored in the keyring. An attacker who enumerates your keyring gets ciphertext, not plaintext. The decryption key is never stored in the keyring. Use `--unencrypted` only when necessary.
+> **🔒 Encryption by default:** All secrets are encrypted with AES-256-GCM (scrypt, `n=2^17`; override with `KLEYS_SCRYPT_N`) before being stored in the keyring. An attacker who enumerates your keyring gets ciphertext, not plaintext. The decryption key is never stored in the keyring. Use `--unencrypted` only when necessary.
 
 ## Why You Need This
 
@@ -139,6 +139,7 @@ Both forms are accepted: `kleys [OPTIONS] COMMAND [ARGS...]` and
 | `--password PASSWORD` | Encrypt secrets with a password (AES-256-GCM). If omitted, resolves from `KLEYS_PASSWORD` env var or prompts. |
 | `--unencrypted`, `-u` | Disable encryption, store/retrieve secrets as plaintext (default: encryption enabled). |
 | `--force` | Overwrite an existing secrets file without asking and delete it when the command exits. Required when stdin is not a terminal; the error names `--force`, `--secrets-file` and `--export`. |
+| `--stdin` | Read secrets from stdin until EOF, store them for the key, then run the command. The child does not receive stdin. Useful in scripts and CI. |
 
 ### Store Options
 
@@ -146,7 +147,7 @@ Both forms are accepted: `kleys [OPTIONS] COMMAND [ARGS...]` and
 |--------|-------------|
 | `--key KEY`, `-k KEY` | Keyring entry identifier (default: current folder name) |
 | `--secrets-file FILE`, `-f FILE` | Path to read secrets from (default: `.env`). Symlinks and non-regular files are refused on POSIX. kleys asks for confirmation before importing a file, and removes it after storing. Without a terminal, pass `--force`. If no file is found, kleys prompts for pasted input. |
-| `--stdin` | Read secrets from stdin even when a `.env` file exists. |
+| `--stdin` | Read secrets from stdin until EOF, even when a `.env` file exists. Blank lines are preserved. |
 | `--force` | Import an existing file without asking and delete it after storing. Required when stdin is not a terminal; without it, `store` refuses an existing file and the error names `--force` and `--stdin`. |
 | `--password PASSWORD` | Encrypt secrets with a password (AES-256-GCM). If omitted, resolves from `KLEYS_PASSWORD` env var or prompts. |
 | `--unencrypted`, `-u` | Disable encryption, store secrets as plaintext (default: encryption enabled). |
@@ -484,7 +485,7 @@ kleys --unencrypted -- npm start
 **Payload versions:** the `v1`/`v2` in `kleys-enc:v1:`/`kleys-enc:v2:` are encryption-format versions, not kleys package versions. They identify how the ciphertext is encoded (Fernet vs AES-256-GCM); a kleys release can change without changing the payload version.
 
 **Payload formats:**
-- **v2 (current):** `kleys-enc:v2:scrypt:<n>:<r>:<p>:<salt_b64>:<nonce_b64>:<ciphertext_b64>` — AES-256-GCM with scrypt (`n=2^14`, `r=8`, `p=1`), a 16-byte salt, 12-byte nonce, 128-bit authentication tag, and AAD bound to the keyring key.
+- **v2 (current):** `kleys-enc:v2:scrypt:<n>:<r>:<p>:<salt_b64>:<nonce_b64>:<ciphertext_b64>` — AES-256-GCM with scrypt (`n=2^17`, `r=8`, `p=1`), a 16-byte salt, 12-byte nonce, 128-bit authentication tag, and AAD bound to the keyring key.
 - **v1 (legacy):** `kleys-enc:v1:<salt_b64>:<fernet_token>` — Fernet (AES-128-CBC + HMAC-SHA256), read-only.
 
 A v2 payload is bound to its keyring key through the AAD. To move secrets to another key, re-store them; copying the ciphertext to another entry will not decrypt.
@@ -505,7 +506,9 @@ See [Security Architecture](docs/SECURITY.md#payload-versions) for the full algo
 
 **Security:** Encrypted secrets resist D-Bus `GetSecret` attacks — an attacker who enumerates the keyring gets ciphertext, not plaintext. The decryption key is never stored in the keyring.
 
-**Key derivation:** v2 uses scrypt (`n=2^14`, `r=8`, `p=1`) with a random 16-byte salt for each encryption operation. The 32-byte output is used directly as the AES-256 key; every write uses a fresh 96-bit nonce and AAD `kleys:v2:<key>`. The scrypt parameters are stored in the payload and validated before use, so the cost can be raised later. v1 entries still use PBKDF2-HMAC-SHA256 with 600,000 iterations.
+**Key derivation:** v2 uses scrypt (`n=2^17`, `r=8`, `p=1`) with a random 16-byte salt for each encryption operation. The 32-byte output is used directly as the AES-256 key; every write uses a fresh 96-bit nonce and AAD `kleys:v2:<key>`. The scrypt parameters are stored in the payload and validated before use, so the cost can be raised later. v1 entries still use PBKDF2-HMAC-SHA256 with 600,000 iterations.
+
+**KDF cost:** new v2 writes use `n=2^17` (~128 MiB, ~0.4 s). Set `KLEYS_SCRYPT_N` to a lower power of two between `2^14` and `2^17` on memory-constrained hosts. It only affects new writes; reading an entry uses the cost stored in its payload, so an entry written at `2^17` still needs ~128 MiB to decrypt.
 
 **CI/CD note:** If you run `kleys` in automation without a password, you must add `--unencrypted` or set `KLEYS_PASSWORD`:
 ```bash
@@ -514,6 +517,8 @@ kleys --unencrypted -- deploy.sh
 # OR
 KLEYS_PASSWORD=$(cat /etc/secret.txt) kleys -- deploy.sh
 ```
+
+On memory-constrained CI containers, also set `KLEYS_SCRYPT_N=65536` (64 MiB) or `32768` (32 MiB) when writing entries. It only affects new writes; an entry written at `2^17` still needs ~128 MiB to decrypt.
 
 ### First-Run Setup
 
@@ -526,6 +531,8 @@ On first use (when secrets aren't in keyring):
 5. Press `Ctrl-D` (Unix) / `Ctrl-Z + Enter` (Windows) to finish (or `Ctrl-C` to cancel)
 6. Secrets are encrypted and stored in system keyring
 7. Future runs load automatically
+
+For scripts and CI, skip the prompt with `kleys store --stdin < .env` or `kleys run --stdin < .env`. The child command does not receive stdin when `run --stdin` is used.
 
 ## Migrating from v0.1.x (breaking change in v0.2.0)
 
@@ -567,8 +574,8 @@ To migrate:
 - **Keyring encryption**: Secrets stored in your system's encrypted keyring service
 - **File permissions** (file mode): Temporary files created with `600` permissions (owner read/write only)
 - **Short-lived exposure** (file mode): Files on disk exist only during command execution
-- **Zero disk I/O**: Use `@SECRETS@` (FD mode) or `--export` (export mode) — secrets never touch disk
-- **No git commits**: No `.env` files left behind to commit accidentally
+- **Zero disk I/O**: Use `@SECRETS@` (FD mode) or `--export` (export mode) — those modes never write secrets to disk
+- **No persistent `.env`**: FD and export modes never create a file. File mode writes the target (default `.env`) only while the child runs and deletes it at exit; a SIGKILL or crash can leave it behind.
 - **Session isolation**: Each terminal session can use different secrets with `--key` flag
 - **Encrypted payloads** (AES-256-GCM): Secret content is encrypted with AES-256-GCM before keyring storage by default, protecting against D-Bus `GetSecret` enumeration attacks. See the section below for details. Use `--unencrypted` to disable.
 - **File-backed keyring** (headless extra): Secrets live in a `0600` file instead of the OS keyring. kleys still encrypts by default, but any process that can read the file can read the ciphertext. See [Headless environments](docs/HEADLESS.md).

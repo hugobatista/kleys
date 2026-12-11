@@ -77,6 +77,11 @@ The command reports:
 It exits `0` when a usable backend is available (including a file-backed one)
 and `1` otherwise. `kleys diagnose` is an alias.
 
+The D-Bus probe has a 2-second timeout. On a broken or hung bus, `doctor`
+reports `unavailable` and continues instead of blocking indefinitely. The
+timeout covers the diagnosis only; normal keyring operations may still block
+on a broken bus.
+
 ## File-backed keyring details
 
 `keyrings.alt.file.PlaintextKeyring` stores entries in a single INI file:
@@ -127,9 +132,10 @@ shared multi-user machine. Use it for:
 Recommendations:
 
 1. Keep encryption enabled and pass `KLEYS_PASSWORD` from a CI secret store.
-2. Restrict the volume or directory that contains the keyring file.
-3. Do not copy the file to a shared or world-readable location.
-4. Delete the file (or the volume) when the environment is destroyed.
+2. Set `KLEYS_SCRYPT_N` to `65536` (`2**16`, ~64 MiB) or `32768` (`2**15`, ~32 MiB) on memory-constrained containers. It only affects new writes; an entry written at the default `2**17` still needs ~128 MiB to decrypt.
+3. Restrict the volume or directory that contains the keyring file.
+4. Do not copy the file to a shared or world-readable location.
+5. Delete the file (or the volume) when the environment is destroyed.
 
 ## unkernel
 

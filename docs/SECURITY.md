@@ -9,9 +9,9 @@ This document details the threat model, encryption design, and security trade-of
 **Threat:** Supply-chain attacks, post-exploitation tools, and ransomware scan disk for `.env` files and exfiltrate them.
 
 **kleys defense:**
-- **File mode** writes secrets to a temp file only during command execution, then deletes it. File exists for minimal duration.
-- **FD mode** (`@SECRETS@`) keeps secrets entirely in memory — no file written to disk. **Zero exposure.**
-- **Export mode** (`--export`) loads secrets into memory and passes via environment — no file written to disk. **Zero exposure.**
+- **File mode** writes secrets to a temp file only during command execution, then deletes it. The file exists for the lifetime of the child process and can survive SIGKILL or a crash.
+- **FD mode** (`@SECRETS@`) keeps secrets off disk — no file is written. They remain readable by same-UID processes that can inspect the child (`/proc/<pid>/fd/N`; Yama may restrict this, but `kernel.yama.ptrace_scope=0` and root do not).
+- **Export mode** (`--export`) keeps secrets off disk and passes them via the environment. They remain readable by same-UID processes through `/proc/<pid>/environ` (and `ps e`) while the child runs.
 
 **Recommendation:** Use `@SECRETS@` or `--export` on systems with active malware concerns.
 
@@ -19,9 +19,9 @@ This document details the threat model, encryption design, and security trade-of
 
 **Threat:** One `git add .` and credentials are in repository history forever, accessible to anyone with repo access or cloned copies.
 
-**kleys defense:** Secrets never live in a `.env` file on disk. Nothing to accidentally stage, commit, or push. Requires explicit manual entry via stdin or keyring import.
+**kleys defense:** FD mode and export mode never write secrets to disk, so there is nothing to stage, commit, or push. File mode writes the target (default `.env`) while the child runs; avoid `git add .` during that window and add `.env` to `.gitignore` as defence in depth.
 
-**100% mitigation:** No file on disk means no git risk, period.
+**Strong mitigation, not absolute:** FD/export remove the on-disk artefact. File mode deletes it at exit, but SIGKILL or a crash can leave it behind.
 
 ### 3. Process-Table Leaks
 
@@ -100,7 +100,7 @@ bus = secretstorage.dbus_init()
 col = secretstorage.get_default_collection(bus)
 for item in col.get_all_items():
     secret = item.get_secret().decode()
-    # secret = "kleys-enc:v2:scrypt:16384:8:1:salt:nonce:ciphertext"
+    # secret = "kleys-enc:v2:scrypt:131072:8:1:salt:nonce:ciphertext"
     # Useless without the decryption password
     print(f"Found ciphertext: {secret}")
 ```
@@ -111,7 +111,7 @@ for item in col.get_all_items():
 3. Interactive prompt (TTY only)
 
 Without the password, the ciphertext is cryptographically secure against
-brute-force: v2 uses scrypt (~16 MiB per guess) and v1 uses 600K PBKDF2
+brute-force: v2 uses scrypt (~128 MiB per guess) and v1 uses 600K PBKDF2
 iterations.
 
 ---
@@ -128,7 +128,7 @@ versions.
 |---|---|---|
 | Marker | `kleys-enc:v1:` (v0.1.x wrote no marker; it is read as v1) | `kleys-enc:v2:` |
 | Cipher | Fernet: AES-128-CBC + HMAC-SHA256 | AES-256-GCM |
-| KDF | PBKDF2-HMAC-SHA256, 600K iterations | scrypt `n=2**14`, `r=8`, `p=1` |
+| KDF | PBKDF2-HMAC-SHA256, 600K iterations | scrypt `n=2**17`, `r=8`, `p=1` (override `KLEYS_SCRYPT_N`) |
 | Key use | PBKDF2 32 B, split into 16 B HMAC + 16 B AES | scrypt 32 B used directly as the AES-256 key |
 | Nonce/IV | 128-bit IV inside the Fernet token | 12-byte nonce in the payload |
 | Authentication | HMAC-SHA256 (Fernet) | 128-bit GCM tag |
@@ -146,14 +146,14 @@ sequenceDiagram
 
     User->>kleys: password (user-provided)
     kleys->>kleys: salt = os.urandom(16)
-    kleys->>scrypt: scrypt(password, salt, n=2**14, r=8, p=1)
+    kleys->>scrypt: scrypt(password, salt, n=2**17, r=8, p=1)
     scrypt-->>kleys: 32-byte key
     Note over kleys: v2 uses all 32 bytes as the AES-256 key
 ```
 
 **Parameters (v2):**
 - **KDF:** scrypt
-- **Cost:** `n=2**14`, `r=8`, `p=1` (~16 MiB per guess)
+- **Cost:** `n=2**17`, `r=8`, `p=1` (~128 MiB per guess); `KLEYS_SCRYPT_N` can lower it for new writes
 - **Salt:** 16 random bytes per encryption operation (prevents rainbow tables)
 - **Output:** 32 bytes (256 bits)
 
@@ -164,6 +164,14 @@ are stored in the payload and bounded before use, so the cost can be raised
 later without a new format. Password strength still dominates. scrypt is not
 FIPS-approved; if FIPS compliance is a hard requirement, the v2 format does
 not meet it (v1 PBKDF2 remains readable, but is no longer written).
+
+**KDF cost override:** new v2 writes use `n=2**17` (~128 MiB, ~0.4 s).
+`KLEYS_SCRYPT_N` can lower the cost to a power of two between `2**14` and
+`2**17` in memory-constrained environments. It only affects new writes: the
+payload stores its own cost, and decryption uses that stored value. An entry
+written at `2**17` still needs ~128 MiB to decrypt, even when the override is
+set lower; write the entry in the constrained environment (or re-store it
+there) if it must be read there.
 
 **v1 (legacy):** PBKDF2-HMAC-SHA256 with 600,000 iterations and a 16-byte
 salt. The 32-byte output is split into a 16-byte HMAC key and a 16-byte
@@ -176,21 +184,21 @@ AES-128-CBC key for Fernet.
 ```
 plaintext + password + app_name
   │
-  ├─ scrypt(password, salt, n=2**14, r=8, p=1) → 32-byte key
+  ├─ scrypt(password, salt, n=2**17, r=8, p=1) → 32-byte key
   ├─ nonce = 12 random bytes
   ├─ AESGCM(key).encrypt(nonce, plaintext, aad="kleys:v2:<app_name>")
   │     → ciphertext + 128-bit tag
   │
-  └─ return: "kleys-enc:v2:scrypt:16384:8:1:" + base64(salt)
+  └─ return: "kleys-enc:v2:scrypt:131072:8:1:" + base64(salt)
              + ":" + base64(nonce) + ":" + base64(ciphertext)
 ```
 
 **Stored in keyring:**
-`kleys-enc:v2:scrypt:16384:8:1:salt:nonce:ciphertext`
+`kleys-enc:v2:scrypt:131072:8:1:salt:nonce:ciphertext`
 
 **Example:**
 ```
-kleys-enc:v2:scrypt:16384:8:1:c2FsdA==:bm9uY2U=:3q2+7w...
+kleys-enc:v2:scrypt:131072:8:1:c2FsdA==:bm9uY2U=:3q2+7w...
 ```
 
 **Why AAD:** the associated data `kleys:v2:<app_name>` makes the ciphertext
@@ -291,10 +299,12 @@ Which kleys feature protects against which threat:
 | Threat | File mode | FD mode | Export mode | Encryption |
 |--------|-----------|---------|-------------|-----------|
 | **File-harvesting malware** | Partial (brief window) | ✅ Full | ✅ Full | — |
-| **Git accidents** | ✅ Full | ✅ Full | ✅ Full | — |
+| **Git accidents** | ⚠️ Partial — only file mode writes `.env`; FD/export never create it | ✅ Full | ✅ Full | — |
 | **Process-table leaks** | ✅ Full | ✅ Full | ✅ Full | — |
 | **LLM data exposure** | Partial (brief window) | ✅ Full | ✅ Full | — |
 | **D-Bus enumeration** | — | — | — | ✅ Full |
+
+> File mode writes the target path (default `.env`) for the lifetime of the child process and deletes it at exit. If kleys is killed with SIGKILL or crashes before cleanup, the file can remain. FD mode and export mode never create it.
 
 **Key insight:** 
 - **Execution modes** (File, FD, Export) address the *external threat* of malware reading files or git accidents by eliminating disk I/O and intermediate processes.
@@ -319,6 +329,7 @@ are also refused; an existing regular file is forced to `0600` before the
 secrets are written. `O_NOFOLLOW` protects only the final path component: a
 symlinked parent directory or a hardlink is still followed. Windows has no
 `O_NOFOLLOW` and does not apply POSIX modes, so symlinks are followed there.
+The file is deleted at exit, but SIGKILL or a crash can leave it behind.
 
 **Best for:** Local development, tools that must read from a file path.
 
@@ -329,9 +340,9 @@ when malware is a concern.
 
 **Trade-off:** Security vs. Unix-only limitation.
 
-- **Pros:** Zero disk I/O, automatic cleanup, undetectable (no directory entry)
-- **Cons:** Unix/macOS only (Windows exits with error), requires tool support for `/dev/fd/N`
-- **Risk window:** Secrets in subprocess memory while reading FD
+- **Pros:** Zero disk I/O; no directory entry; nothing to scan, stage or commit
+- **Cons:** Unix/macOS only (Windows exits with error); requires tool support for `/dev/fd/N`; the descriptor is visible to same-UID processes through `/proc/<pid>/fd/N` unless Yama/ptrace restrictions apply, and readable by the child by design
+- **Risk window:** Secrets in memory and in the pipe while the child runs
 
 **Best for:** CI/CD, Docker, any Unix tool that accepts a file descriptor path.
 
@@ -342,7 +353,7 @@ when malware is a concern.
 **Trade-off:** Maximum compatibility vs. environment variable visibility.
 
 - **Pros:** Works on all platforms, transparent to tools, zero disk I/O
-- **Cons:** Secrets visible via `ps e` if process is still running, tools must use env vars
+- **Cons:** Secrets visible to same-UID processes via `/proc/<pid>/environ` (and `ps e`) while the process runs; tools must use env vars
 - **Risk window:** Secrets in subprocess environment while process runs
 
 **Best for:** Tools that consume env vars (Terraform, Ansible, shell scripts).
@@ -379,6 +390,8 @@ kleys --unencrypted -- deploy.sh
 ```
 
 **Recommendation:** Always use `KLEYS_PASSWORD` in CI/CD to maintain encryption end-to-end.
+
+In memory-constrained CI containers, also set `KLEYS_SCRYPT_N=65536` or `32768` when writing entries. The override only affects new writes; reading an entry written at `2**17` still needs ~128 MiB.
 
 ### Opting Out
 
@@ -450,6 +463,9 @@ D-Bus/Secret Service state. See [Headless environments](HEADLESS.md).
 7. **Never put secrets in version control** — not even encrypted `.env` files. Use kleys instead.
 8. **In headless environments, restrict the file-backed keyring** to a
    private volume and keep encryption enabled, as described above.
+9. **In low-memory containers, set `KLEYS_SCRYPT_N`** when writing entries
+   (`65536` or `32768`). Reading an entry written at `2**17` still needs
+   ~128 MiB, so write it in the environment where it will be read.
 
 ---
 
