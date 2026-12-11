@@ -20,3 +20,6 @@ htmlcov/
 # Project-specific
 bin/act
 
+# tear
+.tear-failures/
+
