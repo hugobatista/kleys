@@ -53,13 +53,19 @@ jobs:
 
     - name: Resolve unkernel version
       id: unkernel
+      env:
+        REQUESTED: ${{ inputs.unkernel_version }}
       run: |
-        requested="${{ inputs.unkernel_version }}"
+        requested="$REQUESTED"
         if [ -z "$requested" ] || [ "$requested" = "latest" ]; then
           requested=$(npm view unkernel@latest version)
         fi
-        echo "version=$requested" >> "$GITHUB_OUTPUT"
-        echo "### unkernel: \`$requested\`" >> "$GITHUB_STEP_SUMMARY"
+        if [[ ! "$requested" =~ ^[0-9A-Za-z._-]+$ ]]; then
+          echo "Invalid unkernel version: $requested" >&2
+          exit 1
+        fi
+        printf 'version=%s\n' "$requested" >> "$GITHUB_OUTPUT"
+        printf '### unkernel: %s\n' "$requested" >> "$GITHUB_STEP_SUMMARY"
 
     - name: Sync dependencies
       run: uv sync --frozen --no-dev --group test --no-install-project
