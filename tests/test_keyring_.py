@@ -411,3 +411,135 @@ class TestSecretServiceTimeout:
             assert kr._secret_service_state(timeout=0.01) == "unavailable"
         finally:
             release.set()
+
+
+class TestCallWithTimeout:
+    def test_returns_value(self) -> None:
+        result = kr._call_with_timeout(
+            lambda: "ok", timeout=1, operation="test"
+        )
+        assert result == "ok"
+
+    def test_propagates_exception(self) -> None:
+        def fail() -> None:
+            raise ValueError("bad")
+
+        with pytest.raises(ValueError, match="bad"):
+            kr._call_with_timeout(fail, timeout=1, operation="test")
+
+    def test_timeout_raises(self) -> None:
+        import threading
+
+        release = threading.Event()
+        try:
+            with pytest.raises(
+                kr.KeyringUnavailableError, match="did not respond"
+            ):
+                kr._call_with_timeout(
+                    lambda: release.wait(1),
+                    timeout=0.01,
+                    operation="lookup",
+                )
+        finally:
+            release.set()
+
+    def test_timeout_mentions_background_for_writes(self) -> None:
+        import threading
+
+        release = threading.Event()
+        try:
+            with pytest.raises(
+                kr.KeyringUnavailableError, match="may still complete"
+            ):
+                kr._call_with_timeout(
+                    lambda: release.wait(1),
+                    timeout=0.01,
+                    operation="store",
+                    may_complete=True,
+                )
+        finally:
+            release.set()
+
+
+class TestKeyringOperationTimeout:
+    def test_store_timeout_keeps_message(self, mocker: MockerFixture) -> None:
+        import threading
+
+        release = threading.Event()
+        mocker.patch.object(kr, "_KEYRING_WRITE_TIMEOUT", 0.01)
+        mocker.patch(
+            "keyring.set_password",
+            side_effect=lambda *args: release.wait(1),
+        )
+        try:
+            with pytest.raises(kr.KeyringUnavailableError, match="store"):
+                kr.store("myapp", "secret")
+        finally:
+            release.set()
+
+    def test_lookup_timeout_keeps_message(self, mocker: MockerFixture) -> None:
+        import threading
+
+        release = threading.Event()
+        mocker.patch.object(kr, "_KEYRING_READ_TIMEOUT", 0.01)
+        mocker.patch(
+            "keyring.get_password",
+            side_effect=lambda *args: release.wait(1),
+        )
+        try:
+            with pytest.raises(kr.KeyringUnavailableError, match="lookup"):
+                kr.lookup("myapp")
+        finally:
+            release.set()
+
+    def test_delete_timeout_keeps_message(self, mocker: MockerFixture) -> None:
+        import threading
+
+        release = threading.Event()
+        mocker.patch.object(kr, "_KEYRING_WRITE_TIMEOUT", 0.01)
+        mocker.patch(
+            "keyring.delete_password",
+            side_effect=lambda *args: release.wait(1),
+        )
+        try:
+            with pytest.raises(kr.KeyringUnavailableError, match="delete"):
+                kr.delete("myapp")
+        finally:
+            release.set()
+
+    def test_diagnose_timeout_reports_error(
+        self, mocker: MockerFixture
+    ) -> None:
+        import threading
+
+        release = threading.Event()
+        mocker.patch.object(kr, "_KEYRING_SELECT_TIMEOUT", 0.01)
+        mocker.patch.object(
+            kr, "_secret_service_state", return_value="unavailable"
+        )
+        mocker.patch(
+            "keyring.get_keyring",
+            side_effect=lambda: release.wait(1),
+        )
+        try:
+            diag = kr.diagnose()
+        finally:
+            release.set()
+        assert diag.backend_usable is False
+        assert "did not respond" in diag.backend_name
+
+    def test_warn_skips_on_timeout(self, mocker: MockerFixture) -> None:
+        import threading
+
+        release = threading.Event()
+        mocker.patch.object(kr, "_KEYRING_SELECT_TIMEOUT", 0.01)
+        mocker.patch(
+            "keyring.get_keyring",
+            side_effect=lambda: release.wait(1),
+        )
+        warn = mocker.patch("kleys.keyring_.console.warn")
+        try:
+            kr._warn_if_file_backend()
+        finally:
+            release.set()
+        warn.assert_not_called()

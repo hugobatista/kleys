@@ -78,9 +78,10 @@ It exits `0` when a usable backend is available (including a file-backed one)
 and `1` otherwise. `kleys diagnose` is an alias.
 
 The D-Bus probe has a 2-second timeout. On a broken or hung bus, `doctor`
-reports `unavailable` and continues instead of blocking indefinitely. The
-timeout covers the diagnosis only; normal keyring operations may still block
-on a broken bus.
+reports `unavailable` and continues instead of blocking indefinitely. Read and
+write keyring operations are also bounded (5 s for reads, 10 s for writes). A
+timed-out write may still complete in the background; verify it with
+`kleys lookup`.
 
 ## File-backed keyring details
 

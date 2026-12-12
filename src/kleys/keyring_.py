@@ -3,6 +3,7 @@ import importlib.util
 import os
 import sys
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -20,6 +21,9 @@ SecretServiceState = Literal[
 
 _file_backend_warned = False
 _SECRET_SERVICE_TIMEOUT = 2.0
+_KEYRING_READ_TIMEOUT = 5.0
+_KEYRING_WRITE_TIMEOUT = 10.0
+_KEYRING_SELECT_TIMEOUT = 5.0
 
 
 class KeyringUnavailableError(RuntimeError):
@@ -137,6 +141,39 @@ def _unavailable_error() -> KeyringUnavailableError:
     return KeyringUnavailableError(keyring_unavailable_message())
 
 
+def _call_with_timeout[T](
+    func: Callable[[], T],
+    *,
+    timeout: float,
+    operation: str,
+    may_complete: bool = False,
+) -> T:
+    result: list[T] = []
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            result.append(func())
+        except BaseException as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive():
+        suffix = (
+            "; the operation may still complete in the background"
+            if may_complete
+            else ""
+        )
+        raise KeyringUnavailableError(
+            f"keyring {operation} did not respond within {timeout:g}s{suffix}"
+        )
+    if errors:
+        raise errors[0]
+    return result[0]
+
+
 def _leaf_backends(backend: object) -> list[object]:
     children = getattr(backend, "backends", None)
     if isinstance(children, (list, tuple)) and children:
@@ -179,7 +216,11 @@ def _warn_if_file_backend() -> None:
     import keyring
 
     try:
-        backend = keyring.get_keyring()
+        backend = _call_with_timeout(
+            keyring.get_keyring,
+            timeout=_KEYRING_SELECT_TIMEOUT,
+            operation="backend selection",
+        )
     except Exception:
         return
     leaves = _leaf_backends(backend)
@@ -203,7 +244,11 @@ def diagnose() -> KeyringDiagnosis:
     import keyring
 
     try:
-        backend = keyring.get_keyring()
+        backend = _call_with_timeout(
+            keyring.get_keyring,
+            timeout=_KEYRING_SELECT_TIMEOUT,
+            operation="backend selection",
+        )
     except Exception as exc:
         return KeyringDiagnosis(
             backend_name=f"<error: {exc}>",
@@ -236,7 +281,16 @@ def store(app_name: str, secret: str) -> None:
     import keyring
 
     try:
-        keyring.set_password(f"{_SERVICE_PREFIX}{app_name}", _USERNAME, secret)
+        _call_with_timeout(
+            lambda: keyring.set_password(
+                f"{_SERVICE_PREFIX}{app_name}", _USERNAME, secret
+            ),
+            timeout=_KEYRING_WRITE_TIMEOUT,
+            operation="store",
+            may_complete=True,
+        )
+    except KeyringUnavailableError:
+        raise
     except Exception as exc:
         raise _unavailable_error() from exc
 
@@ -246,7 +300,15 @@ def lookup(app_name: str) -> str | None:
     import keyring
 
     try:
-        return keyring.get_password(f"{_SERVICE_PREFIX}{app_name}", _USERNAME)
+        return _call_with_timeout(
+            lambda: keyring.get_password(
+                f"{_SERVICE_PREFIX}{app_name}", _USERNAME
+            ),
+            timeout=_KEYRING_READ_TIMEOUT,
+            operation="lookup",
+        )
+    except KeyringUnavailableError:
+        raise
     except Exception as exc:
         raise _unavailable_error() from exc
 
@@ -257,9 +319,18 @@ def delete(app_name: str) -> bool:
     import keyring.errors
 
     try:
-        keyring.delete_password(f"{_SERVICE_PREFIX}{app_name}", _USERNAME)
+        _call_with_timeout(
+            lambda: keyring.delete_password(
+                f"{_SERVICE_PREFIX}{app_name}", _USERNAME
+            ),
+            timeout=_KEYRING_WRITE_TIMEOUT,
+            operation="delete",
+            may_complete=True,
+        )
         return True
     except keyring.errors.PasswordDeleteError:
         return False
+    except KeyringUnavailableError:
+        raise
     except Exception as exc:
         raise _unavailable_error() from exc
