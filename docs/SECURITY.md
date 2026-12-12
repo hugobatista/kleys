@@ -165,15 +165,29 @@ later without a new format. Password strength still dominates. scrypt is not
 FIPS-approved; if FIPS compliance is a hard requirement, the v2 format does
 not meet it (v1 PBKDF2 remains readable, but is no longer written).
 
-**KDF cost override:** new v2 writes use `n=2**17` (~128 MiB, ~0.4 s).
-`KLEYS_SCRYPT_N` can lower the cost to a power of two between `2**14` and
-`2**17` in memory-constrained environments. It only affects new writes: the
-payload stores its own cost, and decryption uses that stored value. An entry
-written at `2**17` still needs ~128 MiB to decrypt, even when the override is
-set lower; write the entry in the constrained environment (or re-store it
-there) if it must be read there. If decryption cannot allocate the required
-memory, kleys reports the key-derivation failure explicitly and suggests
-lowering `KLEYS_SCRYPT_N` instead of reporting a wrong password.
+**KDF cost override:** `KLEYS_SCRYPT_N` controls the scrypt cost for new v2
+writes:
+
+| Value | Memory | Approx. time |
+|---|---:|---:|
+| `2**17` (131072, default) | ~128 MiB | ~0.4 s |
+| `2**16` (65536) | ~64 MiB | ~0.2 s |
+| `2**15` (32768) | ~32 MiB | ~0.1 s |
+| `2**14` (16384) | ~16 MiB | ~0.05 s |
+
+- Values must be decimal powers of two between `2**14` and `2**17`.
+- Invalid values are rejected with an error.
+- Values below the default print a warning; they lower the offline guessing cost.
+- It only affects new writes: the payload stores its own cost, and decryption uses that stored value. An entry written at `2**17` still needs ~128 MiB to decrypt, even when the override is set lower; write the entry in the constrained environment (or re-store it there) if it must be read there.
+- It is ignored with `--unencrypted`.
+- v1 entries migrated by `run` use the current value.
+- If decryption cannot allocate the required memory, kleys reports the key-derivation failure explicitly and suggests lowering `KLEYS_SCRYPT_N` instead of reporting a wrong password.
+
+Example:
+
+```bash
+KLEYS_SCRYPT_N=65536 KLEYS_PASSWORD=... kleys store --key myapp
+```
 
 **v1 (legacy):** PBKDF2-HMAC-SHA256 with 600,000 iterations and a 16-byte
 salt. The 32-byte output is split into a 16-byte HMAC key and a 16-byte

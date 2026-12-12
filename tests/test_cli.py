@@ -1149,6 +1149,12 @@ class TestMainRouting:
         mock_lookup.assert_not_called()
         mock_clear.assert_not_called()
 
+    def test_help_mentions_kdf_override(self, capsys) -> None:
+        with pytest.raises(SystemExit) as exc:
+            cli.main(["--help"])
+        assert exc.value.code == 0
+        assert "KLEYS_SCRYPT_N" in capsys.readouterr().out
+
     def test_version_exits(self, mocker: MockerFixture) -> None:
         mock_run = mocker.patch("kleys.cli._handle_run")
         mock_lookup = mocker.patch("kleys.cli._handle_lookup")

@@ -187,6 +187,23 @@ class TestTryLoadFromKeyring:
         payload = store.call_args[0][1]
         assert payload.startswith("kleys-enc:v2:")
 
+    def test_v1_migration_uses_current_scrypt_n(
+        self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("KLEYS_SCRYPT_N", "16384")
+        mocker.patch("kleys.modes.kr.lookup", return_value=_UNMARKED_V1)
+        mocker.patch(
+            "kleys.modes.resolve_decrypt_password",
+            return_value="legacy-password",
+        )
+        store = mocker.patch("kleys.modes.kr.store")
+
+        result = modes._try_load_from_keyring("myapp", None, False)
+
+        assert result == "API_KEY=legacy-value\n"
+        payload = store.call_args[0][1]
+        assert payload.startswith("kleys-enc:v2:scrypt:16384:8:1:")
+
     def test_encrypted_found_decrypts_and_returns(
         self, mocker: MockerFixture
     ) -> None:
@@ -441,6 +458,14 @@ class TestStoreContent:
         kr_store = mocker.patch("kleys.modes.kr.store")
         modes.store_content("KEY=val\n", "myapp", None, True)
         kr_store.assert_called_once_with("myapp", "KEY=val\n")
+
+    def test_plaintext_ignores_scrypt_n(
+        self, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("KLEYS_SCRYPT_N", "not-a-number")
+        kr_store = mocker.patch("kleys.modes.kr.store")
+        modes.store_content("K=v", "myapp", None, True)
+        kr_store.assert_called_once_with("myapp", "K=v")
 
     def test_no_password_exits(self, mocker: MockerFixture) -> None:
         mocker.patch("kleys.modes.resolve_encrypt_password", return_value=None)

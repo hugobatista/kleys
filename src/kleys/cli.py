@@ -32,6 +32,14 @@ Keyring:
   Run 'kleys doctor' to diagnose the current environment.
   See docs/HEADLESS.md for details and security trade-offs.
 
+Environment:
+  KLEYS_PASSWORD       Encryption/decryption password (preferred over
+                       --password)
+  KLEYS_SCRYPT_N       scrypt cost for new v2 writes: a decimal power of
+                       two between 16384 and 131072 (default: 131072).
+                       Lower it only on memory-constrained hosts; it does
+                       not reduce the read cost of existing entries.
+
 Use 'kleys run --help' for run options.
 Use 'kleys lookup --help' for lookup options.
 Use 'kleys clear --help' for clear options.

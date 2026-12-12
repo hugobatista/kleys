@@ -2,6 +2,12 @@
 
 Documentation for project maintainers.
 
+## KDF cost
+
+`encrypt()` reads `KLEYS_SCRYPT_N` (default `2**17`) and stores the chosen
+`n` in the v2 payload. `decrypt()` uses the stored value, so changing the
+variable does not change the cost of reading an existing entry.
+
 ## Pre-release checklist
 
 These steps are for maintainers only.

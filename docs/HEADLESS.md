@@ -138,6 +138,12 @@ Recommendations:
 4. Do not copy the file to a shared or world-readable location.
 5. Delete the file (or the volume) when the environment is destroyed.
 
+Example for a memory-constrained container:
+
+```bash
+KLEYS_SCRYPT_N=65536 KLEYS_PASSWORD=... kleys store --key myapp
+```
+
 ## unkernel
 
 unkernel boots a Linux guest in WebAssembly. The guest has network access but
