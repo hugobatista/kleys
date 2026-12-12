@@ -34,7 +34,7 @@ kleys -- python app.py
 
 ## Why You Need This
 
-**Four threats this eliminates at once. Security and usability — no trade-off.**
+**Four threats this reduces. Each mode has trade-offs; choose the one that fits your environment.**
 
 **1. File-harvesting malware.** Supply-chain attacks and post-exploitation tools scan disk for `.env` files and exfiltrate them. With `--export` or `@SECRETS@`, the file never exists on disk — nothing to steal.
 
@@ -182,11 +182,17 @@ kleys lookup --key myproject --json
 # {"secrets": {"API_KEY": "abc", "EMPTY": ""}}
 ```
 
+When stdout is a terminal, `lookup` escapes control characters in the
+displayed secrets (except newline and tab) to prevent terminal escape
+injection. Use `--json` or redirect stdout to get the raw bytes. The escaping
+is display-only and never changes the secrets passed to a command.
+
 ### Environment
 
 | Variable | Description |
 |----------|-------------|
 | `KLEYS_PASSWORD` | Encryption password used automatically for encrypt/decrypt when set, unless overridden by `--password PASSWORD`. |
+| `KLEYS_SCRYPT_N` | Optional scrypt cost for new v2 writes: a power of two between `2^14` and `2^17`. Lower it on memory-constrained hosts. |
 
 > **Encrypted by default (AES-256-GCM).** Use `--unencrypted` to opt out (not recommended).
 

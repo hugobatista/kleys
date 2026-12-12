@@ -133,6 +133,9 @@ Options:
                           DECRYPT_FAILED also covers key-derivation
                           memory failures; the message names
                           KLEYS_SCRYPT_N.
+                          When stdout is a terminal, control characters
+                          in secrets are escaped; use --json or redirect
+                          for raw bytes.
                           The stored content is parsed as KEY=VALUE lines;
                           blank lines, # comments and lines without '=' are
                           skipped. Content not in KEY=VALUE format yields

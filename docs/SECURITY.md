@@ -364,6 +364,15 @@ when malware is a concern.
 
 ---
 
+## Terminal Output
+
+When stdout is a terminal, `lookup` escapes control characters in displayed
+secrets (except newline and tab) to prevent terminal escape injection. Use
+`--json` or redirect stdout to get the raw bytes. The escaping is display-only
+and never changes the secrets passed to a command.
+
+---
+
 ## Encryption Configuration
 
 ### Default Behavior (Encrypted)
