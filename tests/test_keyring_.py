@@ -461,6 +461,15 @@ class TestCallWithTimeout:
             release.set()
 
 
+class TestCallKeyring:
+    def test_non_linux_calls_directly(self, mocker: MockerFixture) -> None:
+        mocker.patch.object(kr.sys, "platform", "darwin")
+        timeout = mocker.patch.object(kr, "_call_with_timeout")
+        result = kr._call_keyring(lambda: "ok", timeout=1, operation="test")
+        assert result == "ok"
+        timeout.assert_not_called()
+
+
 class TestKeyringOperationTimeout:
     def test_store_timeout_keeps_message(self, mocker: MockerFixture) -> None:
         import threading

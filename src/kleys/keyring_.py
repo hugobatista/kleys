@@ -174,6 +174,23 @@ def _call_with_timeout[T](
     return result[0]
 
 
+def _call_keyring[T](
+    func: Callable[[], T],
+    *,
+    timeout: float,
+    operation: str,
+    may_complete: bool = False,
+) -> T:
+    if sys.platform != "linux":
+        return func()
+    return _call_with_timeout(
+        func,
+        timeout=timeout,
+        operation=operation,
+        may_complete=may_complete,
+    )
+
+
 def _leaf_backends(backend: object) -> list[object]:
     children = getattr(backend, "backends", None)
     if isinstance(children, (list, tuple)) and children:
@@ -216,7 +233,7 @@ def _warn_if_file_backend() -> None:
     import keyring
 
     try:
-        backend = _call_with_timeout(
+        backend = _call_keyring(
             keyring.get_keyring,
             timeout=_KEYRING_SELECT_TIMEOUT,
             operation="backend selection",
@@ -244,7 +261,7 @@ def diagnose() -> KeyringDiagnosis:
     import keyring
 
     try:
-        backend = _call_with_timeout(
+        backend = _call_keyring(
             keyring.get_keyring,
             timeout=_KEYRING_SELECT_TIMEOUT,
             operation="backend selection",
@@ -281,7 +298,7 @@ def store(app_name: str, secret: str) -> None:
     import keyring
 
     try:
-        _call_with_timeout(
+        _call_keyring(
             lambda: keyring.set_password(
                 f"{_SERVICE_PREFIX}{app_name}", _USERNAME, secret
             ),
@@ -300,7 +317,7 @@ def lookup(app_name: str) -> str | None:
     import keyring
 
     try:
-        return _call_with_timeout(
+        return _call_keyring(
             lambda: keyring.get_password(
                 f"{_SERVICE_PREFIX}{app_name}", _USERNAME
             ),
@@ -319,7 +336,7 @@ def delete(app_name: str) -> bool:
     import keyring.errors
 
     try:
-        _call_with_timeout(
+        _call_keyring(
             lambda: keyring.delete_password(
                 f"{_SERVICE_PREFIX}{app_name}", _USERNAME
             ),
